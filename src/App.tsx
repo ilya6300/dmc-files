@@ -31,6 +31,14 @@ const WorkspaceShell: React.FC = observer(() => {
     }
   }, [authStore]);
 
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      void authStore.handleBitrixPostMessage(event);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [authStore]);
+
   const navItems: NavItem[] = useMemo(() => {
     const items: NavItem[] = [
       {

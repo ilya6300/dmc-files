@@ -43,6 +43,7 @@ export class AuthStore {
   isExchangingCode = false;
   isLoadingPermissions = false;
   isLoggingOut = false;
+  awaitingBitrixWindow = false;
   authError: string | null = null;
 
   private refreshInFlight: Promise<boolean> | null = null;
@@ -82,6 +83,11 @@ export class AuthStore {
     this.authError = null;
   }
 
+  cancelAwaitingBitrix(): void {
+    this.awaitingBitrixWindow = false;
+    this.authError = null;
+  }
+
   loginWithBitrix(): void {
     this.authError = null;
     const state = generateOAuthState();
@@ -96,7 +102,82 @@ export class AuthStore {
       state,
     });
     const authorizeUrl = `${BITRIX_AUTHORIZE_BASE}?${params.toString()}`;
-    window.location.assign(authorizeUrl);
+    const opened = window.open(authorizeUrl, '_blank');
+    if (opened) {
+      this.awaitingBitrixWindow = true;
+    } else {
+      window.location.assign(authorizeUrl);
+    }
+  }
+
+  async completeAuthWithTokens(data: Partial<AuthTokenResponse>): Promise<boolean> {
+    if (
+      typeof data.access_token !== 'string' ||
+      !data.access_token.trim() ||
+      typeof data.refresh_token !== 'string' ||
+      !data.refresh_token.trim()
+    ) {
+      runInAction(() => {
+        this.accessToken = null;
+        this.authError = 'В ответе отсутствуют access_token или refresh_token.';
+        this.isExchangingCode = false;
+      });
+      return false;
+    }
+
+    await refreshTokenVault.save(data.refresh_token.trim());
+
+    runInAction(() => {
+      this.accessToken = data.access_token!.trim();
+      this.expiresIn = typeof data.expires_in === 'number' ? data.expires_in : null;
+      this.isExchangingCode = false;
+      this.awaitingBitrixWindow = false;
+      this.authError = null;
+    });
+
+    await this.loadPermissions();
+    return true;
+  }
+
+  async completeAuthFromJsonText(rawText: string): Promise<boolean> {
+    this.authError = null;
+    const trimmed = rawText.trim();
+    if (!trimmed) {
+      this.authError = 'Вставьте JSON-ответ, полученный после авторизации в Битрикс24.';
+      return false;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      this.authError = 'Некорректный формат JSON. Скопируйте весь ответ целиком (включая фигурные скобки).';
+      return false;
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      this.authError = 'Ожидается JSON-объект с access_token и refresh_token.';
+      return false;
+    }
+
+    return this.completeAuthWithTokens(parsed as Partial<AuthTokenResponse>);
+  }
+
+  async handleBitrixPostMessage(event: MessageEvent): Promise<void> {
+    if (event.origin !== 'https://exchange.dmc-mact.ru') {
+      return;
+    }
+    const payload = event.data as Record<string, unknown> | null;
+    if (!payload || typeof payload !== 'object') return;
+
+    const candidate =
+      payload.type === 'DMC_AUTH_SUCCESS' && payload.tokens && typeof payload.tokens === 'object'
+        ? (payload.tokens as Partial<AuthTokenResponse>)
+        : (payload as Partial<AuthTokenResponse>);
+
+    if (typeof candidate.access_token === 'string' && typeof candidate.refresh_token === 'string') {
+      await this.completeAuthWithTokens(candidate);
+    }
   }
 
   async handleOAuthCallback(code: string, returnedState?: string | null): Promise<boolean> {
