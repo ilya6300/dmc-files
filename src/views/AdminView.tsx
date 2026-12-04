@@ -1,0 +1,411 @@
+import React, { useEffect, useState } from 'react';
+import { observer } from 'mobx-react-lite';
+import { Activity, RefreshCw, Shield, SlidersHorizontal, Users } from 'lucide-react';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Divider,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  SegmentedTabs,
+  Surface,
+  Table,
+  useToast,
+} from '@dmc-ui';
+import type { TableColumn } from '@dmc-ui';
+import { useStores } from '../stores/RootStore';
+import type { ActivityRecord, UserPermissions, UserRecord } from '../types/api';
+import { formatDateTime } from '../utils/format';
+
+export const AdminView: React.FC = observer(() => {
+  const { adminStore } = useStores();
+  const { pushToast } = useToast();
+
+  const [tab, setTab] = useState<'activity' | 'permissions'>('activity');
+
+  // Permission modal state
+  const [permModalOpen, setPermModalOpen] = useState(false);
+  const [targetUserId, setTargetUserId] = useState('');
+  const [targetUserLabel, setTargetUserLabel] = useState<string | undefined>(undefined);
+  const [permFilesUpload, setPermFilesUpload] = useState(false);
+  const [permNewsPublish, setPermNewsPublish] = useState(false);
+  const [permUsersManage, setPermUsersManage] = useState(false);
+  const [permError, setPermError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void adminStore.loadAll();
+  }, [adminStore]);
+
+  const openPermissionEditor = (user?: UserRecord) => {
+    setPermError(null);
+    setTargetUserId(user?.id ?? '');
+    setTargetUserLabel(user?.name);
+    setPermFilesUpload(Boolean(user?.permissions?.perm_files_upload));
+    setPermNewsPublish(Boolean(user?.permissions?.perm_news_publish));
+    setPermUsersManage(Boolean(user?.permissions?.perm_users_manage));
+    setPermModalOpen(true);
+  };
+
+  const handleSavePermissions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPermError(null);
+    const perms: UserPermissions = {
+      perm_files_upload: permFilesUpload,
+      perm_news_publish: permNewsPublish,
+      perm_users_manage: permUsersManage,
+    };
+
+    const err = await adminStore.updateUserPermissions(targetUserId, perms);
+    if (err) {
+      setPermError(err);
+      return;
+    }
+
+    setPermModalOpen(false);
+    pushToast({
+      variant: 'success',
+      title: 'Права доступа обновлены',
+      description: `Пользователь #${targetUserId.trim()}`,
+    });
+  };
+
+  const activityColumns: TableColumn<ActivityRecord>[] = [
+    {
+      key: 'created_at',
+      header: 'Дата и время',
+      width: '170px',
+      render: (row) => (
+        <span className="font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+          {formatDateTime(row.created_at)}
+        </span>
+      ),
+    },
+    {
+      key: 'user',
+      header: 'Пользователь',
+      width: '200px',
+      render: (row) => (
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-slate-900 truncate">
+            {row.user_name ?? `ID ${row.user_id}`}
+          </div>
+          {row.user_name ? (
+            <div className="font-mono text-xs text-slate-500 tabular-nums">ID {row.user_id}</div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'action',
+      header: 'Действие',
+      width: '200px',
+      render: (row) => (
+        <span className="font-mono text-xs font-medium text-slate-800">{row.action}</span>
+      ),
+    },
+    {
+      key: 'details',
+      header: 'Объект / детали',
+      render: (row) => (
+        <span className="text-xs text-slate-600 break-words">
+          {[row.target, row.details].filter(Boolean).join(' · ') || '—'}
+        </span>
+      ),
+    },
+  ];
+
+  const userColumns: TableColumn<UserRecord>[] = [
+    {
+      key: 'id',
+      header: 'ID',
+      width: '110px',
+      render: (row) => (
+        <span className="font-mono text-xs text-slate-600 tabular-nums">{row.id}</span>
+      ),
+    },
+    {
+      key: 'name',
+      header: 'Сотрудник',
+      render: (row) => (
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-slate-900 truncate">
+            {row.name ?? `Пользователь #${row.id}`}
+          </div>
+          {row.email ? (
+            <div className="text-xs text-slate-500 truncate">{row.email}</div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'perms',
+      header: 'Выданные права',
+      render: (row) => {
+        const active: string[] = [];
+        if (row.permissions?.perm_files_upload) active.push('Файлы');
+        if (row.permissions?.perm_news_publish) active.push('Новости');
+        if (row.permissions?.perm_users_manage) active.push('Администрирование');
+        return (
+          <span className="text-xs text-slate-600">
+            {active.length > 0 ? active.join(' · ') : 'Только чтение'}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: '',
+      align: 'right',
+      width: '150px',
+      render: (row) => (
+        <Button
+          variant="secondary"
+          size="sm"
+          leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+          onClick={() => openPermissionEditor(row)}
+        >
+          Права
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        title="Администрирование"
+        description="Управление правами доступа сотрудников и журнал событий безопасности."
+        actions={
+          <div className="flex items-center gap-2.5">
+            <SegmentedTabs
+              value={tab}
+              onChange={(k) => setTab(k as 'activity' | 'permissions')}
+              options={[
+                {
+                  key: 'activity',
+                  label: 'Журнал действий',
+                  icon: <Activity className="w-3.5 h-3.5" />,
+                },
+                {
+                  key: 'permissions',
+                  label: 'Права пользователей',
+                  icon: <Shield className="w-3.5 h-3.5" />,
+                },
+              ]}
+            />
+          </div>
+        }
+      />
+
+      {adminStore.error ? <Alert variant="error" message={adminStore.error} /> : null}
+
+      {tab === 'activity' ? (
+        <Surface>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void adminStore.loadActivity();
+            }}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-4 bg-white items-end"
+          >
+            <Input
+              label="ID пользователя"
+              inputSize="sm"
+              placeholder="Например, 42"
+              value={adminStore.filters.user_id}
+              onChange={(e) => adminStore.setFilter('user_id', e.target.value)}
+            />
+            <Input
+              label="Действие"
+              inputSize="sm"
+              placeholder="Например, file.upload"
+              value={adminStore.filters.action}
+              onChange={(e) => adminStore.setFilter('action', e.target.value)}
+            />
+            <Input
+              label="С даты (from)"
+              inputSize="sm"
+              type="date"
+              value={adminStore.filters.from}
+              onChange={(e) => adminStore.setFilter('from', e.target.value)}
+            />
+            <Input
+              label="По дату (to)"
+              inputSize="sm"
+              type="date"
+              value={adminStore.filters.to}
+              onChange={(e) => adminStore.setFilter('to', e.target.value)}
+            />
+            <div className="flex items-center gap-2">
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={adminStore.loadingActivity}
+                className="flex-1"
+              >
+                Фильтр
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  adminStore.resetFilters();
+                  void adminStore.loadActivity();
+                }}
+              >
+                Сброс
+              </Button>
+            </div>
+          </form>
+
+          <Divider />
+
+          <Table
+            columns={activityColumns}
+            data={adminStore.activityLogs}
+            rowKey={(row) => row.id}
+            loading={adminStore.loadingActivity}
+            emptyState={
+              <EmptyState
+                icon={<Activity className="w-5 h-5" />}
+                title="Записей не найдено"
+                description="Попробуйте изменить параметры фильтрации или обновить журнал."
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                    onClick={() => void adminStore.loadActivity()}
+                  >
+                    Обновить
+                  </Button>
+                }
+              />
+            }
+          />
+        </Surface>
+      ) : (
+        <Surface>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Управление флагами доступа
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Назначайте права на загрузку файлов, публикацию новостей и администрирование.
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              onClick={() => openPermissionEditor()}
+            >
+              Выдать права по ID
+            </Button>
+          </div>
+
+          <Divider />
+
+          <Table
+            columns={userColumns}
+            data={adminStore.discoveredUsers}
+            rowKey={(row) => row.id}
+            loading={adminStore.loadingUsers}
+            emptyState={
+              <EmptyState
+                icon={<Users className="w-5 h-5" />}
+                title="Список пользователей пуст"
+                description="Вы можете назначить права напрямую по идентификатору пользователя."
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => openPermissionEditor()}
+                  >
+                    Выдать права по ID
+                  </Button>
+                }
+              />
+            }
+          />
+        </Surface>
+      )}
+
+      <Modal
+        open={permModalOpen}
+        onClose={() => setPermModalOpen(false)}
+        title="Настройка прав пользователя"
+        description={
+          targetUserLabel
+            ? `${targetUserLabel} (ID ${targetUserId})`
+            : 'Укажите идентификатор пользователя и выберите разрешённые действия.'
+        }
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setPermModalOpen(false)}
+              disabled={adminStore.savingPermissions}
+            >
+              Отмена
+            </Button>
+            <Button
+              type="submit"
+              form="permissions-form"
+              variant="primary"
+              loading={adminStore.savingPermissions}
+            >
+              Сохранить права
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="permissions-form"
+          onSubmit={(e) => void handleSavePermissions(e)}
+          className="space-y-5"
+        >
+          {permError ? <Alert variant="error" message={permError} /> : null}
+
+          <Input
+            label="ID пользователя"
+            placeholder="Например, 15"
+            value={targetUserId}
+            onChange={(e) => setTargetUserId(e.target.value)}
+            disabled={Boolean(targetUserLabel)}
+          />
+
+          <Divider />
+
+          <div className="space-y-4">
+            <Checkbox
+              checked={permFilesUpload}
+              onChange={setPermFilesUpload}
+              label="Работа с файлами и папками"
+              description="perm_files_upload — создание/переименование/удаление папок, загрузка и удаление файлов."
+            />
+            <Checkbox
+              checked={permNewsPublish}
+              onChange={setPermNewsPublish}
+              label="Публикация новостей"
+              description="perm_news_publish — создание и редактирование корпоративных новостей."
+            />
+            <Checkbox
+              checked={permUsersManage}
+              onChange={setPermUsersManage}
+              label="Администрирование"
+              description="perm_users_manage — управление правами других пользователей и просмотр журнала действий."
+            />
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+});

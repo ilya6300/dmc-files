@@ -1,0 +1,180 @@
+import { makeAutoObservable, runInAction } from 'mobx';
+import { apiClient } from '../api/client';
+import type { NewsItem } from '../types/api';
+
+function normalizeNewsItem(raw: Record<string, unknown>): NewsItem {
+  return {
+    id: String(raw.id ?? ''),
+    title: String(raw.title ?? ''),
+    body: String(raw.body ?? raw.content ?? raw.text ?? ''),
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : undefined,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : undefined,
+    author_name: typeof raw.author_name === 'string' ? raw.author_name : undefined,
+    author_id: raw.author_id !== undefined && raw.author_id !== null ? String(raw.author_id) : undefined,
+  };
+}
+
+function normalizeNewsList(raw: unknown): NewsItem[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? ((raw as Record<string, unknown>).items ??
+          (raw as Record<string, unknown>).data ??
+          (raw as Record<string, unknown>).news ??
+          [])
+      : [];
+  if (!Array.isArray(list)) return [];
+  return list.map((item) => normalizeNewsItem((item ?? {}) as Record<string, unknown>));
+}
+
+export class NewsStore {
+  items: NewsItem[] = [];
+  selectedArticle: NewsItem | null = null;
+  searchQuery = '';
+
+  loading = false;
+  loadingDetail = false;
+  saving = false;
+  error: string | null = null;
+
+  constructor() {
+    makeAutoObservable(this);
+  }
+
+  reset(): void {
+    this.items = [];
+    this.selectedArticle = null;
+    this.searchQuery = '';
+    this.loading = false;
+    this.loadingDetail = false;
+    this.saving = false;
+    this.error = null;
+  }
+
+  setSearchQuery(query: string): void {
+    this.searchQuery = query;
+  }
+
+  clearSelected(): void {
+    this.selectedArticle = null;
+  }
+
+  get filteredItems(): NewsItem[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    if (!q) return this.items;
+    return this.items.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) || item.body.toLowerCase().includes(q),
+    );
+  }
+
+  async loadNews(): Promise<void> {
+    runInAction(() => {
+      this.loading = true;
+      this.error = null;
+    });
+
+    try {
+      const raw = await apiClient.request<unknown>('/news', { method: 'GET' });
+      runInAction(() => {
+        this.items = normalizeNewsList(raw);
+        this.loading = false;
+      });
+    } catch (err) {
+      runInAction(() => {
+        this.loading = false;
+        this.error = err instanceof Error ? err.message : 'Не удалось загрузить новости.';
+      });
+    }
+  }
+
+  async openArticle(id: string): Promise<void> {
+    runInAction(() => {
+      this.loadingDetail = true;
+      this.error = null;
+    });
+
+    try {
+      const raw = await apiClient.request<Record<string, unknown>>(
+        `/news/${encodeURIComponent(id)}`,
+        { method: 'GET' },
+      );
+      runInAction(() => {
+        this.selectedArticle = normalizeNewsItem(raw);
+        this.loadingDetail = false;
+      });
+    } catch (err) {
+      runInAction(() => {
+        this.loadingDetail = false;
+        this.error = err instanceof Error ? err.message : 'Не удалось загрузить новость.';
+      });
+    }
+  }
+
+  async createArticle(payload: { title: string; body: string }): Promise<string | null> {
+    const title = payload.title.trim();
+    const body = payload.body.trim();
+    if (!title || !body) {
+      return 'Заполните заголовок и текст новости.';
+    }
+
+    runInAction(() => {
+      this.saving = true;
+    });
+
+    try {
+      await apiClient.request('/news', {
+        method: 'POST',
+        body: { title, body },
+      });
+      await this.loadNews();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Не удалось опубликовать новость.';
+    } finally {
+      runInAction(() => {
+        this.saving = false;
+      });
+    }
+  }
+
+  async updateArticle(
+    id: string,
+    payload: { title: string; body: string },
+  ): Promise<string | null> {
+    const title = payload.title.trim();
+    const body = payload.body.trim();
+    if (!title || !body) {
+      return 'Заполните заголовок и текст новости.';
+    }
+
+    runInAction(() => {
+      this.saving = true;
+    });
+
+    try {
+      const updated = await apiClient.request<Record<string, unknown>>(
+        `/news/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          body: { title, body },
+        },
+      );
+      await this.loadNews();
+      runInAction(() => {
+        if (this.selectedArticle?.id === id) {
+          this.selectedArticle = updated
+            ? normalizeNewsItem(updated)
+            : { ...this.selectedArticle, title, body };
+        }
+      });
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Не удалось обновить новость.';
+    } finally {
+      runInAction(() => {
+        this.saving = false;
+      });
+    }
+  }
+}
