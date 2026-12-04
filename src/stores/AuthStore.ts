@@ -1,6 +1,7 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 import {
   API_BASE_URL,
+  AUTH_EXCHANGE_ENDPOINT,
   ApiError,
   BITRIX_AUTHORIZE_BASE,
   BITRIX_CLIENT_ID,
@@ -12,13 +13,14 @@ import type { AuthTokenResponse, UserPermissions } from '../types/api';
 
 const OAUTH_STATE_SESSION_KEY = 'dmc_oauth_state';
 const ASCII_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const REFRESH_LEAD_TIME_MS = 30_000;
 
 /**
  * Generates 12 random English alphabet letters (A-Z, a-z), no digits, never fixed.
  */
 export function generateOAuthState(): string {
   const result: string[] = [];
-  const limit = 256 - (256 % ASCII_LETTERS.length); // 208 -> uniform across 52 letters
+  const limit = 256 - (256 % ASCII_LETTERS.length);
   const buffer = new Uint8Array(24);
 
   while (result.length < 12) {
@@ -36,28 +38,35 @@ export class AuthStore {
   // Strictly held in memory only; never persisted to localStorage/sessionStorage/IndexedDB
   accessToken: string | null = null;
   expiresIn: number | null = null;
+  expiresAt: number | null = null;
 
   permissions: UserPermissions | null = null;
   permissionsLoaded = false;
 
+  isInitializing = true;
   isExchangingCode = false;
   isLoadingPermissions = false;
   isLoggingOut = false;
-  awaitingBitrixWindow = false;
   authError: string | null = null;
 
   private refreshInFlight: Promise<boolean> | null = null;
+  private refreshTimerId: number | null = null;
   private onSessionCleared?: () => void;
 
   constructor(onSessionCleared?: () => void) {
     this.onSessionCleared = onSessionCleared;
-    makeAutoObservable<AuthStore, 'refreshInFlight' | 'onSessionCleared'>(this, {
-      refreshInFlight: false,
-      onSessionCleared: false,
-    });
+    makeAutoObservable<AuthStore, 'refreshInFlight' | 'refreshTimerId' | 'onSessionCleared'>(
+      this,
+      {
+        refreshInFlight: false,
+        refreshTimerId: false,
+        onSessionCleared: false,
+      },
+    );
 
     apiClient.setAuthDelegate({
       getAccessToken: () => this.accessToken,
+      isTokenExpiringSoon: () => this.isTokenExpiringSoon(),
       refreshSession: () => this.refreshSession(),
       clearSession: () => this.clearSession(),
     });
@@ -83,9 +92,81 @@ export class AuthStore {
     this.authError = null;
   }
 
-  cancelAwaitingBitrix(): void {
-    this.awaitingBitrixWindow = false;
-    this.authError = null;
+  isTokenExpiringSoon(): boolean {
+    if (!this.accessToken || !this.expiresAt) return false;
+    return Date.now() >= this.expiresAt - REFRESH_LEAD_TIME_MS;
+  }
+
+  private clearRefreshTimer(): void {
+    if (this.refreshTimerId !== null) {
+      window.clearTimeout(this.refreshTimerId);
+      this.refreshTimerId = null;
+    }
+  }
+
+  private scheduleRefreshTimer(expiresInSec?: number | null): void {
+    this.clearRefreshTimer();
+    if (!expiresInSec || expiresInSec <= 0) {
+      this.expiresAt = null;
+      return;
+    }
+
+    const ttlMs = expiresInSec * 1000;
+    this.expiresAt = Date.now() + ttlMs;
+    const delayMs = Math.max(5_000, ttlMs - REFRESH_LEAD_TIME_MS);
+
+    this.refreshTimerId = window.setTimeout(() => {
+      void this.refreshSession();
+    }, delayMs);
+  }
+
+  /**
+   * Initializes session on app load:
+   * 1. Handles /auth/callback?ticket=... (POST /auth/exchange)
+   * 2. Handles /oauth/callback?code=... (GET /oauth/callback)
+   * 3. Checks existing refresh_token in isolated vault and refreshes session if valid
+   */
+  async bootstrapSession(): Promise<void> {
+    const url = new URL(window.location.href);
+    const normalizedPath = url.pathname.replace(/\/+$/, '');
+    const ticket = url.searchParams.get('ticket');
+    const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state');
+
+    if (normalizedPath === '/auth/callback' && ticket) {
+      runInAction(() => {
+        this.isInitializing = false;
+      });
+      const ok = await this.handleTicketCallback(ticket);
+      if (ok) {
+        window.history.replaceState({}, document.title, '/');
+      }
+      return;
+    }
+
+    if (normalizedPath === '/oauth/callback' && code) {
+      runInAction(() => {
+        this.isInitializing = false;
+      });
+      const ok = await this.handleOAuthCallback(code, state);
+      if (ok) {
+        window.history.replaceState({}, document.title, '/');
+      }
+      return;
+    }
+
+    // Check if refresh_token exists separately and validate/restore session via /auth/refresh
+    const storedRefresh = await refreshTokenVault.get();
+    if (storedRefresh) {
+      const refreshed = await this.refreshSession();
+      if (refreshed) {
+        await this.loadPermissions();
+      }
+    }
+
+    runInAction(() => {
+      this.isInitializing = false;
+    });
   }
 
   loginWithBitrix(): void {
@@ -102,81 +183,73 @@ export class AuthStore {
       state,
     });
     const authorizeUrl = `${BITRIX_AUTHORIZE_BASE}?${params.toString()}`;
-    const opened = window.open(authorizeUrl, '_blank');
-    if (opened) {
-      this.awaitingBitrixWindow = true;
-    } else {
-      window.location.assign(authorizeUrl);
-    }
+    window.location.assign(authorizeUrl);
   }
 
-  async completeAuthWithTokens(data: Partial<AuthTokenResponse>): Promise<boolean> {
-    if (
-      typeof data.access_token !== 'string' ||
-      !data.access_token.trim() ||
-      typeof data.refresh_token !== 'string' ||
-      !data.refresh_token.trim()
-    ) {
-      runInAction(() => {
-        this.accessToken = null;
-        this.authError = 'В ответе отсутствуют access_token или refresh_token.';
-        this.isExchangingCode = false;
-      });
-      return false;
-    }
-
-    await refreshTokenVault.save(data.refresh_token.trim());
-
+  async handleTicketCallback(ticket: string): Promise<boolean> {
     runInAction(() => {
-      this.accessToken = data.access_token!.trim();
-      this.expiresIn = typeof data.expires_in === 'number' ? data.expires_in : null;
-      this.isExchangingCode = false;
-      this.awaitingBitrixWindow = false;
+      this.isExchangingCode = true;
       this.authError = null;
     });
 
-    await this.loadPermissions();
-    return true;
-  }
-
-  async completeAuthFromJsonText(rawText: string): Promise<boolean> {
-    this.authError = null;
-    const trimmed = rawText.trim();
-    if (!trimmed) {
-      this.authError = 'Вставьте JSON-ответ, полученный после авторизации в Битрикс24.';
-      return false;
-    }
-
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(trimmed);
+      const response = await fetch(AUTH_EXCHANGE_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ ticket }),
+      });
+
+      if (response.status === 401) {
+        await refreshTokenVault.clear();
+        runInAction(() => {
+          this.accessToken = null;
+          this.authError = 'Сессия авторизации недействительна или истекла. Повторите вход.';
+          this.isExchangingCode = false;
+        });
+        return false;
+      }
+
+      if (response.status === 403) {
+        await refreshTokenVault.clear();
+        runInAction(() => {
+          this.accessToken = null;
+          this.authError = 'Вход запрещён.';
+          this.isExchangingCode = false;
+        });
+        return false;
+      }
+
+      if (response.status === 503) {
+        await refreshTokenVault.clear();
+        runInAction(() => {
+          this.accessToken = null;
+          this.authError = 'Сервис авторизации временно недоступен. Попробуйте позже.';
+          this.isExchangingCode = false;
+        });
+        return false;
+      }
+
+      if (!response.ok) {
+        runInAction(() => {
+          this.accessToken = null;
+          this.authError = 'Не удалось завершить вход через Битрикс24.';
+          this.isExchangingCode = false;
+        });
+        return false;
+      }
+
+      const data = (await response.json()) as Partial<AuthTokenResponse>;
+      return this.applyTokenResponse(data);
     } catch {
-      this.authError = 'Некорректный формат JSON. Скопируйте весь ответ целиком (включая фигурные скобки).';
+      runInAction(() => {
+        this.accessToken = null;
+        this.authError = 'Ошибка соединения с сервером авторизации.';
+        this.isExchangingCode = false;
+      });
       return false;
-    }
-
-    if (!parsed || typeof parsed !== 'object') {
-      this.authError = 'Ожидается JSON-объект с access_token и refresh_token.';
-      return false;
-    }
-
-    return this.completeAuthWithTokens(parsed as Partial<AuthTokenResponse>);
-  }
-
-  async handleBitrixPostMessage(event: MessageEvent): Promise<void> {
-    if (event.origin !== 'https://exchange.dmc-mact.ru') {
-      return;
-    }
-    const payload = event.data as Record<string, unknown> | null;
-    if (!payload || typeof payload !== 'object') return;
-
-    const candidate =
-      payload.type === 'DMC_AUTH_SUCCESS' && payload.tokens && typeof payload.tokens === 'object'
-        ? (payload.tokens as Partial<AuthTokenResponse>)
-        : (payload as Partial<AuthTokenResponse>);
-
-    if (typeof candidate.access_token === 'string' && typeof candidate.refresh_token === 'string') {
-      await this.completeAuthWithTokens(candidate);
     }
   }
 
@@ -214,7 +287,6 @@ export class AuthStore {
       });
 
       if (response.status === 401) {
-        // 401 — code is invalid, do not issue/store tokens
         runInAction(() => {
           this.accessToken = null;
           this.authError = 'Код авторизации недействителен. Попробуйте войти снова.';
@@ -224,7 +296,6 @@ export class AuthStore {
       }
 
       if (response.status === 403) {
-        // 403 — login forbidden, do not issue tokens, do not show or request reason
         runInAction(() => {
           this.accessToken = null;
           this.authError = 'Вход запрещён.';
@@ -234,7 +305,6 @@ export class AuthStore {
       }
 
       if (response.status === 503) {
-        // 503 — Bitrix24 unavailable, never show error text externally
         runInAction(() => {
           this.accessToken = null;
           this.authError = 'Сервис авторизации временно недоступен. Попробуйте позже.';
@@ -252,26 +322,8 @@ export class AuthStore {
         return false;
       }
 
-      const data = (await response.json()) as AuthTokenResponse;
-      if (!data.access_token || !data.refresh_token) {
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError = 'Получен некорректный ответ от сервиса авторизации.';
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      await refreshTokenVault.save(data.refresh_token);
-
-      runInAction(() => {
-        this.accessToken = data.access_token;
-        this.expiresIn = typeof data.expires_in === 'number' ? data.expires_in : null;
-        this.isExchangingCode = false;
-      });
-
-      await this.loadPermissions();
-      return true;
+      const data = (await response.json()) as Partial<AuthTokenResponse>;
+      return this.applyTokenResponse(data);
     } catch {
       runInAction(() => {
         this.accessToken = null;
@@ -280,6 +332,30 @@ export class AuthStore {
       });
       return false;
     }
+  }
+
+  private async applyTokenResponse(data: Partial<AuthTokenResponse>): Promise<boolean> {
+    if (!data.access_token || !data.refresh_token) {
+      runInAction(() => {
+        this.accessToken = null;
+        this.authError = 'Получен некорректный ответ от сервиса авторизации.';
+        this.isExchangingCode = false;
+      });
+      return false;
+    }
+
+    await refreshTokenVault.save(data.refresh_token);
+
+    runInAction(() => {
+      this.accessToken = data.access_token ?? null;
+      this.expiresIn = typeof data.expires_in === 'number' ? data.expires_in : null;
+      this.isExchangingCode = false;
+      this.authError = null;
+    });
+
+    this.scheduleRefreshTimer(this.expiresIn);
+    await this.loadPermissions();
+    return true;
   }
 
   async loadPermissions(): Promise<void> {
@@ -317,8 +393,9 @@ export class AuthStore {
   }
 
   /**
-   * Called once on 401: sends the same access token (even expired) in Authorization header
-   * and { refresh_token } in JSON body.
+   * Checks refresh_token and requests POST /auth/refresh.
+   * Includes current access_token in Authorization header when present (even if expired).
+   * 401 or 503 on refresh clears session and returns to login screen without exposing 503 reason.
    */
   async refreshSession(): Promise<boolean> {
     if (this.refreshInFlight) {
@@ -335,24 +412,25 @@ export class AuthStore {
 
   private async performRefresh(): Promise<boolean> {
     const refreshToken = await refreshTokenVault.get();
-    const currentAccess = this.accessToken;
-
-    if (!refreshToken || !currentAccess) {
+    if (!refreshToken) {
       await this.clearSession();
       return false;
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (this.accessToken) {
+      headers.Authorization = `Bearer ${this.accessToken}`;
     }
 
     try {
       const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${currentAccess}`,
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
 
-      // 401 or 503 on refresh -> clear session and show login screen (never show 503 reason)
       if (response.status === 401 || response.status === 503 || !response.ok) {
         await this.clearSession();
         return false;
@@ -374,6 +452,8 @@ export class AuthStore {
           this.expiresIn = data.expires_in;
         }
       });
+
+      this.scheduleRefreshTimer(this.expiresIn);
       return true;
     } catch {
       await this.clearSession();
@@ -405,10 +485,12 @@ export class AuthStore {
   }
 
   async clearSession(): Promise<void> {
+    this.clearRefreshTimer();
     await refreshTokenVault.clear();
     runInAction(() => {
       this.accessToken = null;
       this.expiresIn = null;
+      this.expiresAt = null;
       this.permissions = null;
       this.permissionsLoaded = false;
       this.isLoadingPermissions = false;

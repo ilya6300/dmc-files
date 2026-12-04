@@ -1,5 +1,9 @@
 export const API_BASE_URL = 'https://exchange.dmc-mact.ru/exchange/api/v1';
 export const OAUTH_CALLBACK_ENDPOINT = 'https://exchange.dmc-mact.ru/oauth/callback';
+export const AUTH_EXCHANGE_ENDPOINT =
+  typeof window !== 'undefined' && window.location.origin === 'https://exchange.dmc-mact.ru'
+    ? '/auth/exchange'
+    : 'https://exchange.dmc-mact.ru/auth/exchange';
 export const BITRIX_AUTHORIZE_BASE = 'https://mact.bitrix24.ru/oauth/authorize/';
 export const BITRIX_CLIENT_ID = 'local.6b0fd7ff2b2147.44591119';
 
@@ -17,6 +21,7 @@ export class ApiError extends Error {
 
 export interface AuthSessionDelegate {
   getAccessToken: () => string | null;
+  isTokenExpiringSoon?: () => boolean;
   refreshSession: () => Promise<boolean>;
   clearSession: () => Promise<void>;
 }
@@ -37,6 +42,15 @@ export class ApiClient {
   }
 
   async request<T>(path: string, options: RequestOptions = {}, isRetry = false): Promise<T> {
+    if (
+      !options.skipAuthRefresh &&
+      !isRetry &&
+      this.delegate?.getAccessToken() &&
+      this.delegate.isTokenExpiringSoon?.()
+    ) {
+      await this.delegate.refreshSession();
+    }
+
     const url = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
     const headers = new Headers();
 

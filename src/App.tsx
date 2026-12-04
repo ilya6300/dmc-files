@@ -15,28 +15,9 @@ const WorkspaceShell: React.FC = observer(() => {
   const { authStore } = useStores();
   const [activeSection, setActiveSection] = useState<SectionKey>('files');
 
-  // Handle OAuth callback (/oauth/callback?code=...&state=...)
+  // Bootstrap session: handles /auth/callback?ticket=..., /oauth/callback?code=..., and refresh_token check
   useEffect(() => {
-    const url = new URL(window.location.href);
-    const isCallbackPath = url.pathname.replace(/\/+$/, '') === '/oauth/callback';
-    const code = url.searchParams.get('code');
-    const state = url.searchParams.get('state');
-
-    if (isCallbackPath && code) {
-      void authStore.handleOAuthCallback(code, state).then((ok) => {
-        if (ok) {
-          window.history.replaceState({}, document.title, '/');
-        }
-      });
-    }
-  }, [authStore]);
-
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      void authStore.handleBitrixPostMessage(event);
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    void authStore.bootstrapSession();
   }, [authStore]);
 
   const navItems: NavItem[] = useMemo(() => {
@@ -68,6 +49,15 @@ const WorkspaceShell: React.FC = observer(() => {
       setActiveSection('files');
     }
   }, [activeSection, authStore.canManageUsers]);
+
+  if (authStore.isInitializing) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
+        <Loader2 className="w-7 h-7 text-blue-700 animate-spin" />
+        <p className="text-sm text-slate-600">Проверка сессии…</p>
+      </div>
+    );
+  }
 
   if (!authStore.isAuthenticated) {
     return <LoginView />;
