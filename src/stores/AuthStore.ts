@@ -201,7 +201,7 @@ export class AuthStore {
     });
 
     try {
-      const response = await fetch(`${config.SUB_API_BASE_URL}/auth/exchange`, {
+      const response = await fetch(`${config.API_BASE_URL}/auth/exchange`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
