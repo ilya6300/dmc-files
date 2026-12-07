@@ -1,18 +1,19 @@
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, runInAction } from "mobx";
 import {
-  API_BASE_URL,
-  AUTH_EXCHANGE_ENDPOINT,
+  // API_BASE_URL,
+  // AUTH_EXCHANGE_ENDPOINT,
   ApiError,
-  BITRIX_AUTHORIZE_BASE,
-  BITRIX_CLIENT_ID,
-  OAUTH_CALLBACK_ENDPOINT,
+  // BITRIX_AUTHORIZE_BASE,
+  // BITRIX_CLIENT_ID,
+  // OAUTH_CALLBACK_ENDPOINT,
   apiClient,
-} from '../api/client';
-import { refreshTokenVault } from '../api/tokenVault';
-import type { AuthTokenResponse, UserPermissions } from '../types/api';
+} from "../api/client";
+import { refreshTokenVault } from "../api/tokenVault";
+import type { AuthTokenResponse, UserPermissions } from "../types/api";
+import config from "../config.json";
 
-const OAUTH_STATE_SESSION_KEY = 'dmc_oauth_state';
-const ASCII_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const OAUTH_STATE_SESSION_KEY = "dmc_oauth_state";
+const ASCII_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const REFRESH_LEAD_TIME_MS = 30_000;
 
 /**
@@ -31,7 +32,7 @@ export function generateOAuthState(): string {
       }
     }
   }
-  return result.join('');
+  return result.join("");
 }
 
 export class AuthStore {
@@ -55,14 +56,14 @@ export class AuthStore {
 
   constructor(onSessionCleared?: () => void) {
     this.onSessionCleared = onSessionCleared;
-    makeAutoObservable<AuthStore, 'refreshInFlight' | 'refreshTimerId' | 'onSessionCleared'>(
-      this,
-      {
-        refreshInFlight: false,
-        refreshTimerId: false,
-        onSessionCleared: false,
-      },
-    );
+    makeAutoObservable<
+      AuthStore,
+      "refreshInFlight" | "refreshTimerId" | "onSessionCleared"
+    >(this, {
+      refreshInFlight: false,
+      refreshTimerId: false,
+      onSessionCleared: false,
+    });
 
     apiClient.setAuthDelegate({
       getAccessToken: () => this.accessToken,
@@ -128,30 +129,37 @@ export class AuthStore {
    */
   async bootstrapSession(): Promise<void> {
     const url = new URL(window.location.href);
-    const normalizedPath = url.pathname.replace(/\/+$/, '');
-    const ticket = url.searchParams.get('ticket');
-    const code = url.searchParams.get('code');
-    const state = url.searchParams.get('state');
-
-    if (normalizedPath === '/auth/callback' && ticket) {
+    const normalizedPath = url.pathname.replace(/\/+$/, "");
+    const ticket = url.searchParams.get("ticket");
+    const code = url.searchParams.get("code");
+    const state = url.searchParams.get("state");
+    console.log("!Bootstrap session: 1", {
+      normalizedPath,
+      ticket,
+      code,
+      state,
+    });
+    if (normalizedPath === "/auth/callback" && ticket) {
       runInAction(() => {
         this.isInitializing = false;
       });
       const ok = await this.handleTicketCallback(ticket);
       if (ok) {
-        window.history.replaceState({}, document.title, '/');
+        window.history.replaceState({}, document.title, "/");
       }
+      console.log("!Bootstrap auth: 2", ticket, ok);
       return;
     }
 
-    if (normalizedPath === '/oauth/callback' && code) {
+    if (normalizedPath === "/oauth/callback" && code) {
       runInAction(() => {
         this.isInitializing = false;
       });
       const ok = await this.handleOAuthCallback(code, state);
       if (ok) {
-        window.history.replaceState({}, document.title, '/');
+        window.history.replaceState({}, document.title, "/");
       }
+      console.log("!Bootstrap oauth: 3", code, ok);
       return;
     }
 
@@ -179,10 +187,10 @@ export class AuthStore {
     }
 
     const params = new URLSearchParams({
-      client_id: BITRIX_CLIENT_ID,
+      client_id: config.BITRIX_CLIENT_ID,
       state,
     });
-    const authorizeUrl = `${BITRIX_AUTHORIZE_BASE}?${params.toString()}`;
+    const authorizeUrl = `${config.BITRIX_API}oauth/authorize/?${params.toString()}`;
     window.location.assign(authorizeUrl);
   }
 
@@ -193,11 +201,11 @@ export class AuthStore {
     });
 
     try {
-      const response = await fetch(AUTH_EXCHANGE_ENDPOINT, {
-        method: 'POST',
+      const response = await fetch(`${config.SUB_API_BASE_URL}/auth/exchange`, {
+        method: "POST",
         headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
+          "Content-Type": "application/json",
+          Accept: "application/json",
         },
         body: JSON.stringify({ ticket }),
       });
@@ -206,7 +214,8 @@ export class AuthStore {
         await refreshTokenVault.clear();
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Сессия авторизации недействительна или истекла. Повторите вход.';
+          this.authError =
+            "Сессия авторизации недействительна или истекла. Повторите вход.";
           this.isExchangingCode = false;
         });
         return false;
@@ -216,7 +225,7 @@ export class AuthStore {
         await refreshTokenVault.clear();
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Вход запрещён.';
+          this.authError = "Вход запрещён.";
           this.isExchangingCode = false;
         });
         return false;
@@ -226,7 +235,8 @@ export class AuthStore {
         await refreshTokenVault.clear();
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Сервис авторизации временно недоступен. Попробуйте позже.';
+          this.authError =
+            "Сервис авторизации временно недоступен. Попробуйте позже.";
           this.isExchangingCode = false;
         });
         return false;
@@ -235,7 +245,7 @@ export class AuthStore {
       if (!response.ok) {
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Не удалось завершить вход через Битрикс24.';
+          this.authError = "Не удалось завершить вход через Битрикс24.";
           this.isExchangingCode = false;
         });
         return false;
@@ -246,14 +256,17 @@ export class AuthStore {
     } catch {
       runInAction(() => {
         this.accessToken = null;
-        this.authError = 'Ошибка соединения с сервером авторизации.';
+        this.authError = "Ошибка соединения с сервером авторизации.";
         this.isExchangingCode = false;
       });
       return false;
     }
   }
 
-  async handleOAuthCallback(code: string, returnedState?: string | null): Promise<boolean> {
+  async handleOAuthCallback(
+    code: string,
+    returnedState?: string | null,
+  ): Promise<boolean> {
     runInAction(() => {
       this.isExchangingCode = true;
       this.authError = null;
@@ -265,7 +278,8 @@ export class AuthStore {
         sessionStorage.removeItem(OAUTH_STATE_SESSION_KEY);
         if (expectedState && returnedState && expectedState !== returnedState) {
           runInAction(() => {
-            this.authError = 'Некорректный параметр состояния авторизации. Повторите вход.';
+            this.authError =
+              "Некорректный параметр состояния авторизации. Повторите вход.";
             this.isExchangingCode = false;
           });
           return false;
@@ -276,20 +290,24 @@ export class AuthStore {
 
       const callbackParams = new URLSearchParams({ code });
       if (returnedState) {
-        callbackParams.set('state', returnedState);
+        callbackParams.set("state", returnedState);
       }
 
-      const response = await fetch(`${OAUTH_CALLBACK_ENDPOINT}?${callbackParams.toString()}`, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
+      const response = await fetch(
+        `${config.SUB_API_BASE_URL}oauth/callback?${callbackParams.toString()}`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
         },
-      });
+      );
 
       if (response.status === 401) {
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Код авторизации недействителен. Попробуйте войти снова.';
+          this.authError =
+            "Код авторизации недействителен. Попробуйте войти снова.";
           this.isExchangingCode = false;
         });
         return false;
@@ -298,7 +316,7 @@ export class AuthStore {
       if (response.status === 403) {
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Вход запрещён.';
+          this.authError = "Вход запрещён.";
           this.isExchangingCode = false;
         });
         return false;
@@ -307,7 +325,8 @@ export class AuthStore {
       if (response.status === 503) {
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Сервис авторизации временно недоступен. Попробуйте позже.';
+          this.authError =
+            "Сервис авторизации временно недоступен. Попробуйте позже.";
           this.isExchangingCode = false;
         });
         return false;
@@ -316,7 +335,7 @@ export class AuthStore {
       if (!response.ok) {
         runInAction(() => {
           this.accessToken = null;
-          this.authError = 'Не удалось завершить вход через Битрикс24.';
+          this.authError = "Не удалось завершить вход через Битрикс24.";
           this.isExchangingCode = false;
         });
         return false;
@@ -327,18 +346,20 @@ export class AuthStore {
     } catch {
       runInAction(() => {
         this.accessToken = null;
-        this.authError = 'Ошибка соединения с сервером авторизации.';
+        this.authError = "Ошибка соединения с сервером авторизации.";
         this.isExchangingCode = false;
       });
       return false;
     }
   }
 
-  private async applyTokenResponse(data: Partial<AuthTokenResponse>): Promise<boolean> {
+  private async applyTokenResponse(
+    data: Partial<AuthTokenResponse>,
+  ): Promise<boolean> {
     if (!data.access_token || !data.refresh_token) {
       runInAction(() => {
         this.accessToken = null;
-        this.authError = 'Получен некорректный ответ от сервиса авторизации.';
+        this.authError = "Получен некорректный ответ от сервиса авторизации.";
         this.isExchangingCode = false;
       });
       return false;
@@ -348,7 +369,8 @@ export class AuthStore {
 
     runInAction(() => {
       this.accessToken = data.access_token ?? null;
-      this.expiresIn = typeof data.expires_in === 'number' ? data.expires_in : null;
+      this.expiresIn =
+        typeof data.expires_in === "number" ? data.expires_in : null;
       this.isExchangingCode = false;
       this.authError = null;
     });
@@ -365,9 +387,12 @@ export class AuthStore {
     });
 
     try {
-      const perms = await apiClient.request<UserPermissions>('/users/me/permissions', {
-        method: 'GET',
-      });
+      const perms = await apiClient.request<UserPermissions>(
+        "/users/me/permissions",
+        {
+          method: "GET",
+        },
+      );
       runInAction(() => {
         this.permissions = {
           perm_files_upload: Boolean(perms?.perm_files_upload),
@@ -418,15 +443,15 @@ export class AuthStore {
     }
 
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
     };
     if (this.accessToken) {
       headers.Authorization = `Bearer ${this.accessToken}`;
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
+      const response = await fetch(`${config.API_BASE_URL}/auth/refresh`, {
+        method: "POST",
         headers,
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
@@ -448,7 +473,7 @@ export class AuthStore {
 
       runInAction(() => {
         this.accessToken = data.access_token ?? null;
-        if (typeof data.expires_in === 'number') {
+        if (typeof data.expires_in === "number") {
           this.expiresIn = data.expires_in;
         }
       });
@@ -468,9 +493,9 @@ export class AuthStore {
 
     try {
       if (this.accessToken) {
-        await apiClient.request<void>('/auth/logout', {
-          method: 'POST',
-          responseType: 'void',
+        await apiClient.request<void>("/auth/logout", {
+          method: "POST",
+          responseType: "void",
           skipAuthRefresh: true,
         });
       }

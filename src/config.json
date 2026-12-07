@@ -1,0 +1,6 @@
+{
+  "API_BASE_URL": "https://exchange.dmc-mact.ru/exchange/api/v1",
+  "SUB_API_BASE_URL": "https://exchange.dmc-mact.ru",
+  "BITRIX_API": "https://mact.bitrix24.ru/",
+  "BITRIX_CLIENT_ID": "local.6b0fd7ff2b2147.44591119"
+}
