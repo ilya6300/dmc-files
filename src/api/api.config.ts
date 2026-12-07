@@ -17,13 +17,6 @@ req.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
     return requestConfig;
   }
 
-  // try {
-  //   const restoredToken = restoreSessionToken(token, key);
-  //   requestConfig.headers.set("Authorization", `Bearer ${restoredToken}`);
-  // } catch {
-  //   localStorage.removeItem("at");
-  //   localStorage.removeItem("k");
-  // }
 
   return requestConfig;
 });

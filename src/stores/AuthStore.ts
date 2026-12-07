@@ -11,6 +11,7 @@ import {
 import { refreshTokenVault } from "../api/tokenVault";
 import type { AuthTokenResponse, UserPermissions } from "../types/api";
 import config from "../config.json";
+import { req } from "../api/api.config";
 
 const OAUTH_STATE_SESSION_KEY = "dmc_oauth_state";
 const ASCII_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -201,15 +202,18 @@ export class AuthStore {
     });
 
     try {
-      const response = await fetch(`${config.API_BASE_URL}/auth/exchange`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ ticket }),
-      });
-
+      const response = await req.post<AuthTokenResponse>(
+        `/auth/exchange?ticket=${encodeURIComponent(ticket)}`,
+      );
+      // const response = await fetch(`${config.API_BASE_URL}/auth/exchange`, {
+      //   method: "POST",
+      //   headers: {
+      //     "Content-Type": "application/json",
+      //     Accept: "application/json",
+      //   },
+      //   body: JSON.stringify({ ticket }),
+      // });
+      console.log("!handleTicketCallback: 4", ticket, response);
       if (response.status === 401) {
         await refreshTokenVault.clear();
         runInAction(() => {
