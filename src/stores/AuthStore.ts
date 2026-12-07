@@ -139,7 +139,7 @@ export class AuthStore {
       code,
       state,
     });
-    if (normalizedPath === "/auth/callback" && ticket) {
+    if (ticket) {
       runInAction(() => {
         this.isInitializing = false;
       });
