@@ -11,7 +11,7 @@ import {
 import { refreshTokenVault } from "../api/tokenVault";
 import type { AuthTokenResponse, UserPermissions } from "../types/api";
 import config from "../config.json";
-import { req } from "../api/api.config";
+import { req, subReq } from "../api/api.config";
 
 const OAUTH_STATE_SESSION_KEY = "dmc_oauth_state";
 const ASCII_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -203,7 +203,7 @@ export class AuthStore {
 
     try {
       const response = await req.post<AuthTokenResponse>(
-        `/auth/exchange?ticket=${encodeURIComponent(ticket)}`,
+        `auth/exchange?ticket=${encodeURIComponent(ticket)}`,
       );
       // const response = await fetch(`${config.API_BASE_URL}/auth/exchange`, {
       //   method: "POST",
@@ -246,7 +246,8 @@ export class AuthStore {
         return false;
       }
 
-      if (!response.ok) {
+      if (response.status !== 200) {
+        console.warn("!1 Не удалось завершить вход через Битрикс24.");
         runInAction(() => {
           this.accessToken = null;
           this.authError = "Не удалось завершить вход через Битрикс24.";
@@ -255,7 +256,7 @@ export class AuthStore {
         return false;
       }
 
-      const data = (await response.json()) as Partial<AuthTokenResponse>;
+      const data = response as Partial<AuthTokenResponse>;
       return this.applyTokenResponse(data);
     } catch {
       runInAction(() => {
@@ -297,14 +298,8 @@ export class AuthStore {
         callbackParams.set("state", returnedState);
       }
 
-      const response = await fetch(
-        `${config.SUB_API_BASE_URL}oauth/callback?${callbackParams.toString()}`,
-        {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-          },
-        },
+      const response = await subReq(
+        `oauth/callback?${callbackParams.toString()}`,
       );
 
       if (response.status === 401) {
@@ -336,7 +331,8 @@ export class AuthStore {
         return false;
       }
 
-      if (!response.ok) {
+      if (response.status !== 200) {
+        console.warn("!1 Не удалось завершить вход через Битрикс24.");
         runInAction(() => {
           this.accessToken = null;
           this.authError = "Не удалось завершить вход через Битрикс24.";
@@ -345,8 +341,7 @@ export class AuthStore {
         return false;
       }
 
-      const data = (await response.json()) as Partial<AuthTokenResponse>;
-      return this.applyTokenResponse(data);
+      return this.applyTokenResponse(response.data);
     } catch {
       runInAction(() => {
         this.accessToken = null;
@@ -454,31 +449,28 @@ export class AuthStore {
     }
 
     try {
-      const response = await fetch(`${config.API_BASE_URL}/auth/refresh`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ refresh_token: refreshToken }),
+      const response = await req.post("auth/refresh", {
+        refresh_token: refreshToken,
       });
 
-      if (response.status === 401 || response.status === 503 || !response.ok) {
+      if (response.status === 401 || response.status === 503) {
         await this.clearSession();
         return false;
       }
 
-      const data = (await response.json()) as Partial<AuthTokenResponse>;
-      if (!data.access_token) {
+      if (!response.data.access_token) {
         await this.clearSession();
         return false;
       }
 
-      if (data.refresh_token) {
-        await refreshTokenVault.save(data.refresh_token);
+      if (response.data.refresh_token) {
+        await refreshTokenVault.save(response.data.refresh_token);
       }
 
       runInAction(() => {
-        this.accessToken = data.access_token ?? null;
-        if (typeof data.expires_in === "number") {
-          this.expiresIn = data.expires_in;
+        this.accessToken = response.data.access_token ?? null;
+        if (typeof response.data.expires_in === "number") {
+          this.expiresIn = response.data.expires_in;
         }
       });
 
@@ -494,7 +486,7 @@ export class AuthStore {
     runInAction(() => {
       this.isLoggingOut = true;
     });
-
+    console.log("!Logout: 5", this.accessToken);
     try {
       if (this.accessToken) {
         await apiClient.request<void>("/auth/logout", {

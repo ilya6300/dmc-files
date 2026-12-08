@@ -4,11 +4,7 @@ import config from "../config.json";
 
 export const req = axios.create({
   baseURL: config.API_BASE_URL,
-  timeout: 600000,
 });
-
-/** Путь относительно хоста для эндпоинтов API v3 (baseURL клиента — v1). */
-
 req.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem("at");
   const key = localStorage.getItem("k");
@@ -16,7 +12,31 @@ req.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
   if (!token || !key) {
     return requestConfig;
   }
+  return requestConfig;
+});
 
+export const subReq = axios.create({
+  baseURL: config.SUB_API_BASE_URL,
+});
+subReq.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
+  const token = localStorage.getItem("at");
+  const key = localStorage.getItem("k");
 
+  if (!token || !key) {
+    return requestConfig;
+  }
+  return requestConfig;
+});
+
+export const apiB24 = axios.create({
+  baseURL: config.BITRIX_API,
+});
+subReq.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
+  const token = localStorage.getItem("at");
+  const key = localStorage.getItem("k");
+
+  if (!token || !key) {
+    return requestConfig;
+  }
   return requestConfig;
 });
