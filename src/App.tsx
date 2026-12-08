@@ -128,34 +128,6 @@ const WorkspaceShell: React.FC = observer(() => {
       };
     }
 
-    if (authStore.isRefreshingOnBoot || waitingPermissions) {
-      const step2Done = authStore.isAuthenticated && !authStore.isRefreshingOnBoot;
-      return {
-        open: true,
-        title: 'Восстановление сессии',
-        subtitle: 'Проверяем действующий ключ доступа',
-        steps: [
-          {
-            key: 'vault',
-            label: 'Проверка сохранённой сессии',
-            status: 'done',
-          },
-          {
-            key: 'refresh',
-            label: 'Обновление токена сессии',
-            description: 'Запрашиваем актуальный токен доступа…',
-            status: step2Done ? 'done' : 'active',
-          },
-          {
-            key: 'permissions',
-            label: 'Загрузка прав доступа',
-            description: 'Синхронизируем права для разделов системы…',
-            status: step2Done ? 'active' : 'pending',
-          },
-        ],
-      };
-    }
-
     return {
       open: false,
       title: '',
@@ -169,7 +141,6 @@ const WorkspaceShell: React.FC = observer(() => {
     authStore.isExchangingCode,
     authStore.isLoadingPermissions,
     authStore.isRedirectingToBitrix,
-    authStore.isRefreshingOnBoot,
     authStore.permissionsLoaded,
   ]);
 
@@ -195,12 +166,14 @@ const WorkspaceShell: React.FC = observer(() => {
   if (!authStore.permissionsLoaded && authStore.isLoadingPermissions) {
     return (
       <div className="min-h-screen bg-[var(--dmc-color-background)]">
-        <AuthProgressModal
-          open={authProgress.open}
-          title={authProgress.title}
-          subtitle={authProgress.subtitle}
-          steps={authProgress.steps}
-        />
+        {authProgress.open ? (
+          <AuthProgressModal
+            open={authProgress.open}
+            title={authProgress.title}
+            subtitle={authProgress.subtitle}
+            steps={authProgress.steps}
+          />
+        ) : null}
       </div>
     );
   }
