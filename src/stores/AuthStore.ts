@@ -11,11 +11,33 @@ import {
 import { refreshTokenVault } from "../api/tokenVault";
 import type { AuthTokenResponse, UserPermissions } from "../types/api";
 import config from "../config.json";
-import { req, subReq } from "../api/api.config";
+import { subReq } from "../api/api.config";
 
 const OAUTH_STATE_SESSION_KEY = "dmc_oauth_state";
 const ASCII_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const REFRESH_LEAD_TIME_MS = 30_000;
+
+function getAuthExchangeErrorMessage(
+  error: unknown,
+  unauthorizedMessage: string,
+): string {
+  if (!(error instanceof ApiError)) {
+    return "Ошибка соединения с сервером авторизации.";
+  }
+
+  switch (error.status) {
+    case 401:
+      return unauthorizedMessage;
+    case 403:
+      return "Вход запрещён.";
+    case 503:
+      return "Сервис авторизации временно недоступен. Попробуйте позже.";
+    case 0:
+      return "Ошибка соединения с сервером авторизации.";
+    default:
+      return "Не удалось завершить вход через Битрикс24.";
+  }
+}
 
 /**
  * Generates 12 random English alphabet letters (A-Z, a-z), no digits, never fixed.
@@ -202,66 +224,24 @@ export class AuthStore {
     });
 
     try {
-      const response = await req.post<AuthTokenResponse>(
+      const data = await apiClient.request<Partial<AuthTokenResponse>>(
         `auth/exchange?ticket=${encodeURIComponent(ticket)}`,
+        { method: "POST", skipAuthRefresh: true, expectedStatus: 200 },
       );
-      // const response = await fetch(`${config.API_BASE_URL}/auth/exchange`, {
-      //   method: "POST",
-      //   headers: {
-      //     "Content-Type": "application/json",
-      //     Accept: "application/json",
-      //   },
-      //   body: JSON.stringify({ ticket }),
-      // });
-      console.log("!handleTicketCallback: 4", ticket, response);
-      if (response.status === 401) {
-        await refreshTokenVault.clear();
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError =
-            "Сессия авторизации недействительна или истекла. Повторите вход.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      if (response.status === 403) {
-        await refreshTokenVault.clear();
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError = "Вход запрещён.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      if (response.status === 503) {
-        await refreshTokenVault.clear();
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError =
-            "Сервис авторизации временно недоступен. Попробуйте позже.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      if (response.status !== 200) {
-        console.warn("!1 Не удалось завершить вход через Битрикс24.");
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError = "Не удалось завершить вход через Битрикс24.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      const data = response as Partial<AuthTokenResponse>;
       return this.applyTokenResponse(data);
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        [401, 403, 503].includes(error.status)
+      ) {
+        await refreshTokenVault.clear();
+      }
       runInAction(() => {
         this.accessToken = null;
-        this.authError = "Ошибка соединения с сервером авторизации.";
+        this.authError = getAuthExchangeErrorMessage(
+          error,
+          "Сессия авторизации недействительна или истекла. Повторите вход.",
+        );
         this.isExchangingCode = false;
       });
       return false;
@@ -298,54 +278,23 @@ export class AuthStore {
         callbackParams.set("state", returnedState);
       }
 
-      const response = await subReq(
+      const data = await apiClient.request<Partial<AuthTokenResponse>>(
         `oauth/callback?${callbackParams.toString()}`,
+        {
+          method: "GET",
+          client: subReq,
+          skipAuthRefresh: true,
+          expectedStatus: 200,
+        },
       );
-
-      if (response.status === 401) {
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError =
-            "Код авторизации недействителен. Попробуйте войти снова.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      if (response.status === 403) {
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError = "Вход запрещён.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      if (response.status === 503) {
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError =
-            "Сервис авторизации временно недоступен. Попробуйте позже.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      if (response.status !== 200) {
-        console.warn("!1 Не удалось завершить вход через Битрикс24.");
-        runInAction(() => {
-          this.accessToken = null;
-          this.authError = "Не удалось завершить вход через Битрикс24.";
-          this.isExchangingCode = false;
-        });
-        return false;
-      }
-
-      return this.applyTokenResponse(response.data);
-    } catch {
+      return this.applyTokenResponse(data);
+    } catch (error) {
       runInAction(() => {
         this.accessToken = null;
-        this.authError = "Ошибка соединения с сервером авторизации.";
+        this.authError = getAuthExchangeErrorMessage(
+          error,
+          "Код авторизации недействителен. Попробуйте войти снова.",
+        );
         this.isExchangingCode = false;
       });
       return false;
@@ -441,36 +390,29 @@ export class AuthStore {
       return false;
     }
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (this.accessToken) {
-      headers.Authorization = `Bearer ${this.accessToken}`;
-    }
-
     try {
-      const response = await req.post("auth/refresh", {
-        refresh_token: refreshToken,
-      });
+      const data = await apiClient.request<Partial<AuthTokenResponse>>(
+        "auth/refresh",
+        {
+          method: "POST",
+          body: { refresh_token: refreshToken },
+          skipAuthRefresh: true,
+        },
+      );
 
-      if (response.status === 401 || response.status === 503) {
+      if (!data.access_token) {
         await this.clearSession();
         return false;
       }
 
-      if (!response.data.access_token) {
-        await this.clearSession();
-        return false;
-      }
-
-      if (response.data.refresh_token) {
-        await refreshTokenVault.save(response.data.refresh_token);
+      if (data.refresh_token) {
+        await refreshTokenVault.save(data.refresh_token);
       }
 
       runInAction(() => {
-        this.accessToken = response.data.access_token ?? null;
-        if (typeof response.data.expires_in === "number") {
-          this.expiresIn = response.data.expires_in;
+        this.accessToken = data.access_token ?? null;
+        if (typeof data.expires_in === "number") {
+          this.expiresIn = data.expires_in;
         }
       });
 

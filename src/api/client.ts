@@ -1,12 +1,8 @@
-// export const API_BASE_URL = 'https://exchange.dmc-mact.ru/exchange/api/v1';
-// export const OAUTH_CALLBACK_ENDPOINT = 'https://exchange.dmc-mact.ru/oauth/callback';
-// export const AUTH_EXCHANGE_ENDPOINT =
-//   typeof window !== 'undefined' && window.location.origin === 'https://exchange.dmc-mact.ru'
-//     ? '/auth/exchange'
-//     : 'https://exchange.dmc-mact.ru/auth/exchange';
-// export const BITRIX_AUTHORIZE_BASE = 'https://mact.bitrix24.ru/oauth/authorize/';
-// export const BITRIX_CLIENT_ID = 'local.6b0fd7ff2b2147.44591119';
-import config from "../config.json";
+import axios, {
+  type AxiosInstance,
+  type AxiosResponse,
+} from "axios";
+import { req } from "./api.config";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -33,6 +29,8 @@ export interface RequestOptions {
   isMultipart?: boolean;
   responseType?: "json" | "blob" | "void";
   skipAuthRefresh?: boolean;
+  client?: AxiosInstance;
+  expectedStatus?: number;
 }
 
 export class ApiClient {
@@ -56,74 +54,86 @@ export class ApiClient {
       await this.delegate.refreshSession();
     }
 
-    const url = path.startsWith("http") ? path : `${config.API_BASE_URL}${path}`;
-    const headers = new Headers();
-
+    const headers: Record<string, string> = {};
     const accessToken = this.delegate?.getAccessToken();
     if (accessToken) {
-      headers.set("Authorization", `Bearer ${accessToken}`);
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+    if (options.body !== undefined && !options.isMultipart) {
+      headers["Content-Type"] = "application/json";
     }
 
-    let bodyPayload: BodyInit | undefined;
-    if (options.body !== undefined) {
-      if (options.isMultipart && options.body instanceof FormData) {
-        bodyPayload = options.body;
-      } else {
-        headers.set("Content-Type", "application/json");
-        bodyPayload = JSON.stringify(options.body);
-      }
-    }
-
-    let response: Response;
+    let response: AxiosResponse<T>;
     try {
-      response = await fetch(url, {
+      response = await (options.client ?? req).request<T>({
+        url: path,
         method: options.method ?? "GET",
+        data: options.body,
         headers,
-        body: bodyPayload,
+        responseType:
+          options.responseType === "blob"
+            ? "blob"
+            : options.responseType === "void"
+              ? "text"
+              : "json",
       });
-    } catch {
-      throw new ApiError(
-        0,
-        "Не удалось подключиться к серверу корпоративного файлообменника.",
-      );
+    } catch (error) {
+      if (!axios.isAxiosError(error)) {
+        throw error;
+      }
+
+      const errorResponse = error.response;
+      if (!errorResponse) {
+        throw new ApiError(
+          0,
+          "Не удалось подключиться к серверу корпоративного файлообменника.",
+        );
+      }
+      const status = errorResponse.status;
+
+      if (
+        status === 401 &&
+        !options.skipAuthRefresh &&
+        !isRetry &&
+        this.delegate
+      ) {
+        const refreshed = await this.delegate.refreshSession();
+        if (refreshed) {
+          return this.request<T>(path, options, true);
+        }
+        throw new ApiError(401, "Сессия истекла. Выполните вход повторно.");
+      }
+
+      if (status === 401) {
+        if (!options.skipAuthRefresh && this.delegate) {
+          await this.delegate.clearSession();
+        }
+        throw new ApiError(401, "Требуется авторизация.");
+      }
+
+      if (status === 403) {
+        throw new ApiError(
+          403,
+          "Недостаточно прав для выполнения этого действия.",
+        );
+      }
+
+      if (status === 503) {
+        throw new ApiError(503, "Сервис временно недоступен. Попробуйте позже.");
+      }
+
+      const message = await this.extractSafeErrorMessage(errorResponse);
+      throw new ApiError(status, message);
     }
 
     if (
-      response.status === 401 &&
-      !options.skipAuthRefresh &&
-      !isRetry &&
-      this.delegate
+      options.expectedStatus !== undefined &&
+      response.status !== options.expectedStatus
     ) {
-      const refreshed = await this.delegate.refreshSession();
-      if (refreshed) {
-        return this.request<T>(path, options, true);
-      }
-      throw new ApiError(401, "Сессия истекла. Выполните вход повторно.");
-    }
-
-    if (response.status === 401) {
-      if (!options.skipAuthRefresh && this.delegate) {
-        await this.delegate.clearSession();
-      }
-      throw new ApiError(401, "Требуется авторизация.");
-    }
-
-    // Security policy: never expose or request external check reason on 403
-    if (response.status === 403) {
       throw new ApiError(
-        403,
-        "Недостаточно прав для выполнения этого действия.",
+        response.status,
+        `Ошибка сервера (${response.status}).`,
       );
-    }
-
-    // Security policy: never expose 503 error text externally
-    if (response.status === 503) {
-      throw new ApiError(503, "Сервис временно недоступен. Попробуйте позже.");
-    }
-
-    if (!response.ok) {
-      const safeMessage = await this.extractSafeErrorMessage(response);
-      throw new ApiError(response.status, safeMessage);
     }
 
     if (options.responseType === "void" || response.status === 204) {
@@ -131,33 +141,43 @@ export class ApiClient {
     }
 
     if (options.responseType === "blob") {
-      return (await response.blob()) as T;
+      return response.data as T;
     }
 
-    const text = await response.text();
-    if (!text) {
+    if (response.data === "") {
       return undefined as T;
     }
-    return JSON.parse(text) as T;
+    return response.data;
   }
 
-  private async extractSafeErrorMessage(response: Response): Promise<string> {
+  private async extractSafeErrorMessage(
+    response: AxiosResponse<unknown>,
+  ): Promise<string> {
     try {
-      const contentType = response.headers.get("content-type") ?? "";
+      const contentType = String(response.headers["content-type"] ?? "");
       if (contentType.includes("application/json")) {
-        const data = (await response.json()) as Record<string, unknown>;
-        const detail =
-          typeof data.detail === "string"
-            ? data.detail
-            : typeof data.message === "string"
-              ? data.message
-              : typeof data.error === "string"
-                ? data.error
-                : "";
-        if (detail) return detail;
+        let data = response.data;
+        if (data instanceof Blob) {
+          data = await data.text();
+        }
+        if (typeof data === "string") {
+          data = JSON.parse(data) as unknown;
+        }
+        if (data && typeof data === "object") {
+          const errorData = data as Record<string, unknown>;
+          const detail =
+            typeof errorData.detail === "string"
+              ? errorData.detail
+              : typeof errorData.message === "string"
+                ? errorData.message
+                : typeof errorData.error === "string"
+                  ? errorData.error
+                  : "";
+          if (detail) return detail;
+        }
       }
     } catch {
-      // Ignore parse failures and fall back to status-based messages
+      // Ignore parse failures and fall back to status-based messages.
     }
 
     switch (response.status) {

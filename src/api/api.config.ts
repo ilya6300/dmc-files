@@ -5,38 +5,51 @@ import config from "../config.json";
 export const req = axios.create({
   baseURL: config.API_BASE_URL,
 });
-req.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem("at");
-  const key = localStorage.getItem("k");
 
-  if (!token || !key) {
-    return requestConfig;
+let getAccessToken: () => string | null = () => null;
+
+export function setAccessTokenProvider(provider: () => string | null): void {
+  getAccessToken = provider;
+}
+
+req.interceptors.request.use((requestConfig) => {
+  const token = getAccessToken();
+
+  if (token) {
+    requestConfig.headers.set("Authorization", `Bearer ${token}`);
   }
+
   return requestConfig;
 });
 
 export const subReq = axios.create({
   baseURL: config.SUB_API_BASE_URL,
 });
-subReq.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem("at");
-  const key = localStorage.getItem("k");
 
-  if (!token || !key) {
+subReq.interceptors.request.use(
+  async (requestConfig: InternalAxiosRequestConfig) => {
+    const token = getAccessToken();
+
+    if (token) {
+      requestConfig.headers.set("Authorization", `Bearer ${token}`);
+    }
+
     return requestConfig;
-  }
-  return requestConfig;
-});
+  },
+);
 
 export const apiB24 = axios.create({
   baseURL: config.BITRIX_API,
 });
-subReq.interceptors.request.use((requestConfig: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem("at");
-  const key = localStorage.getItem("k");
 
-  if (!token || !key) {
+apiB24.interceptors.request.use(
+  async (requestConfig: InternalAxiosRequestConfig) => {
+    // const token = getAccessToken();
+
+    // if (token) {
+    //   requestConfig.headers.set("Authorization", `Bearer ${token}`);
+    // }
+
     return requestConfig;
-  }
-  return requestConfig;
-});
+  },
+);
