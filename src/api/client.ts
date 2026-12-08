@@ -4,6 +4,8 @@ import axios, {
 } from "axios";
 import { req } from "./api.config";
 
+const SAFE_DETAIL_STATUSES = new Set([400, 404, 409, 422]);
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -31,6 +33,25 @@ export interface RequestOptions {
   skipAuthRefresh?: boolean;
   client?: AxiosInstance;
   expectedStatus?: number;
+  signal?: AbortSignal;
+}
+
+function isSafeSameOriginPath(path: string, client: AxiosInstance): boolean {
+  if (path.startsWith("//")) {
+    throw new ApiError(400, "Некорректный адрес запроса.");
+  }
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) {
+    const parsed = new URL(path);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new ApiError(400, "Недопустимый протокол запроса.");
+    }
+    const baseUrl = client.defaults.baseURL;
+    if (!baseUrl) return false;
+    return parsed.origin === new URL(baseUrl).origin;
+  }
+
+  return true;
 }
 
 export class ApiClient {
@@ -45,17 +66,25 @@ export class ApiClient {
     options: RequestOptions = {},
     isRetry = false,
   ): Promise<T> {
+    let attemptedPreRefresh = false;
     if (
       !options.skipAuthRefresh &&
       !isRetry &&
       this.delegate?.getAccessToken() &&
       this.delegate.isTokenExpiringSoon?.()
     ) {
-      await this.delegate.refreshSession();
+      attemptedPreRefresh = true;
+      const refreshed = await this.delegate.refreshSession();
+      if (!refreshed) {
+        throw new ApiError(401, "Сессия истекла. Выполните вход повторно.");
+      }
     }
 
+    const activeClient = options.client ?? req;
+    const sameOrigin = isSafeSameOriginPath(path, activeClient);
+
     const headers: Record<string, string> = {};
-    const accessToken = this.delegate?.getAccessToken();
+    const accessToken = sameOrigin ? this.delegate?.getAccessToken() : null;
     if (accessToken) {
       headers.Authorization = `Bearer ${accessToken}`;
     }
@@ -65,11 +94,12 @@ export class ApiClient {
 
     let response: AxiosResponse<T>;
     try {
-      response = await (options.client ?? req).request<T>({
+      response = await activeClient.request<T>({
         url: path,
         method: options.method ?? "GET",
         data: options.body,
         headers,
+        signal: options.signal,
         responseType:
           options.responseType === "blob"
             ? "blob"
@@ -78,6 +108,9 @@ export class ApiClient {
               : "json",
       });
     } catch (error) {
+      if (axios.isCancel(error)) {
+        throw new DOMException("Aborted", "AbortError");
+      }
       if (!axios.isAxiosError(error)) {
         throw error;
       }
@@ -95,6 +128,7 @@ export class ApiClient {
         status === 401 &&
         !options.skipAuthRefresh &&
         !isRetry &&
+        !attemptedPreRefresh &&
         this.delegate
       ) {
         const refreshed = await this.delegate.refreshSession();
@@ -153,31 +187,42 @@ export class ApiClient {
   private async extractSafeErrorMessage(
     response: AxiosResponse<unknown>,
   ): Promise<string> {
-    try {
-      const contentType = String(response.headers["content-type"] ?? "");
-      if (contentType.includes("application/json")) {
-        let data = response.data;
-        if (data instanceof Blob) {
-          data = await data.text();
+    if (response.status >= 500) {
+      return "Внутренняя ошибка сервера. Попробуйте позже.";
+    }
+
+    if (SAFE_DETAIL_STATUSES.has(response.status)) {
+      try {
+        const contentType = String(response.headers["content-type"] ?? "");
+        if (contentType.includes("application/json")) {
+          let data = response.data;
+          if (data instanceof Blob) {
+            data = await data.text();
+          }
+          if (typeof data === "string") {
+            data = JSON.parse(data) as unknown;
+          }
+          if (data && typeof data === "object") {
+            const errorData = data as Record<string, unknown>;
+            const rawDetail =
+              typeof errorData.detail === "string"
+                ? errorData.detail
+                : typeof errorData.message === "string"
+                  ? errorData.message
+                  : typeof errorData.error === "string"
+                    ? errorData.error
+                    : "";
+            const sanitized = rawDetail.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+            if (sanitized) {
+              return sanitized.length > 300
+                ? `${sanitized.slice(0, 300)}…`
+                : sanitized;
+            }
+          }
         }
-        if (typeof data === "string") {
-          data = JSON.parse(data) as unknown;
-        }
-        if (data && typeof data === "object") {
-          const errorData = data as Record<string, unknown>;
-          const detail =
-            typeof errorData.detail === "string"
-              ? errorData.detail
-              : typeof errorData.message === "string"
-                ? errorData.message
-                : typeof errorData.error === "string"
-                  ? errorData.error
-                  : "";
-          if (detail) return detail;
-        }
+      } catch {
+        // Ignore parse failures and fall back to status-based messages.
       }
-    } catch {
-      // Ignore parse failures and fall back to status-based messages.
     }
 
     switch (response.status) {
@@ -188,7 +233,7 @@ export class ApiClient {
       case 422:
         return "Некорректные данные запроса.";
       default:
-        return `Ошибка сервера (${response.status}).`;
+        return `Ошибка запроса (${response.status}).`;
     }
   }
 }

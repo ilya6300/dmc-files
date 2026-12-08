@@ -74,6 +74,7 @@ export class AuthStore {
   authError: string | null = null;
 
   private refreshInFlight: Promise<boolean> | null = null;
+  private bootstrapPromise: Promise<void> | null = null;
   private refreshTimerId: number | null = null;
   private onSessionCleared?: () => void;
 
@@ -81,9 +82,10 @@ export class AuthStore {
     this.onSessionCleared = onSessionCleared;
     makeAutoObservable<
       AuthStore,
-      "refreshInFlight" | "refreshTimerId" | "onSessionCleared"
+      "refreshInFlight" | "bootstrapPromise" | "refreshTimerId" | "onSessionCleared"
     >(this, {
       refreshInFlight: false,
+      bootstrapPromise: false,
       refreshTimerId: false,
       onSessionCleared: false,
     });
@@ -151,38 +153,36 @@ export class AuthStore {
    * 3. Checks existing refresh_token in isolated vault and refreshes session if valid
    */
   async bootstrapSession(): Promise<void> {
+    if (this.bootstrapPromise) {
+      return this.bootstrapPromise;
+    }
+    this.bootstrapPromise = this.performBootstrap();
+    return this.bootstrapPromise;
+  }
+
+  private async performBootstrap(): Promise<void> {
     const url = new URL(window.location.href);
     const normalizedPath = url.pathname.replace(/\/+$/, "");
     const ticket = url.searchParams.get("ticket");
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
-    console.log("!Bootstrap session: 1", {
-      normalizedPath,
-      ticket,
-      code,
-      state,
-    });
+    const basePath = import.meta.env.BASE_URL || "/";
+
     if (ticket) {
+      window.history.replaceState({}, document.title, basePath);
       runInAction(() => {
         this.isInitializing = false;
       });
-      const ok = await this.handleTicketCallback(ticket);
-      if (ok) {
-        window.history.replaceState({}, document.title, "/");
-      }
-      console.log("!Bootstrap auth: 2", ticket, ok);
+      await this.handleTicketCallback(ticket);
       return;
     }
 
-    if (normalizedPath === "/oauth/callback" && code) {
+    if (normalizedPath.endsWith("/oauth/callback") && code) {
+      window.history.replaceState({}, document.title, basePath);
       runInAction(() => {
         this.isInitializing = false;
       });
-      const ok = await this.handleOAuthCallback(code, state);
-      if (ok) {
-        window.history.replaceState({}, document.title, "/");
-      }
-      console.log("!Bootstrap oauth: 3", code, ok);
+      await this.handleOAuthCallback(code, state);
       return;
     }
 
@@ -258,25 +258,32 @@ export class AuthStore {
     });
 
     try {
+      let expectedState: string | null = null;
+      let storageAvailable = true;
       try {
-        const expectedState = sessionStorage.getItem(OAUTH_STATE_SESSION_KEY);
+        expectedState = sessionStorage.getItem(OAUTH_STATE_SESSION_KEY);
         sessionStorage.removeItem(OAUTH_STATE_SESSION_KEY);
-        if (expectedState && returnedState && expectedState !== returnedState) {
-          runInAction(() => {
-            this.authError =
-              "Некорректный параметр состояния авторизации. Повторите вход.";
-            this.isExchangingCode = false;
-          });
-          return false;
-        }
       } catch {
-        // Ignore if sessionStorage unavailable
+        storageAvailable = false;
       }
 
-      const callbackParams = new URLSearchParams({ code });
-      if (returnedState) {
-        callbackParams.set("state", returnedState);
+      if (
+        !returnedState ||
+        (storageAvailable && (!expectedState || expectedState !== returnedState))
+      ) {
+        runInAction(() => {
+          this.accessToken = null;
+          this.authError =
+            "Некорректный параметр состояния авторизации. Повторите вход.";
+          this.isExchangingCode = false;
+        });
+        return false;
       }
+
+      const callbackParams = new URLSearchParams({
+        code,
+        state: returnedState,
+      });
 
       const data = await apiClient.request<Partial<AuthTokenResponse>>(
         `oauth/callback?${callbackParams.toString()}`,
@@ -315,10 +322,16 @@ export class AuthStore {
 
     await refreshTokenVault.save(data.refresh_token);
 
+    const validExpiresIn =
+      typeof data.expires_in === "number" &&
+      Number.isFinite(data.expires_in) &&
+      data.expires_in > 0
+        ? data.expires_in
+        : null;
+
     runInAction(() => {
       this.accessToken = data.access_token ?? null;
-      this.expiresIn =
-        typeof data.expires_in === "number" ? data.expires_in : null;
+      this.expiresIn = validExpiresIn;
       this.isExchangingCode = false;
       this.authError = null;
     });
@@ -411,7 +424,11 @@ export class AuthStore {
 
       runInAction(() => {
         this.accessToken = data.access_token ?? null;
-        if (typeof data.expires_in === "number") {
+        if (
+          typeof data.expires_in === "number" &&
+          Number.isFinite(data.expires_in) &&
+          data.expires_in > 0
+        ) {
           this.expiresIn = data.expires_in;
         }
       });
@@ -428,7 +445,6 @@ export class AuthStore {
     runInAction(() => {
       this.isLoggingOut = true;
     });
-    console.log("!Logout: 5", this.accessToken);
     try {
       if (this.accessToken) {
         await apiClient.request<void>("/auth/logout", {

@@ -14,13 +14,13 @@ class AppState {
 
   // Генерация случайного 8-значного ключа
   public r = (): string => {
-    let key = "";
     const abc =
       "qwertyuioplkjhgfdsazxcvbnmQWERTYUIOPLKJHGFDSAZXCVBNM0123456789";
-    let randomKey = abc[Math.floor(Math.random() * abc.length)];
-    while (key.length < 8) {
-      key += randomKey;
-      randomKey = abc[Math.floor(Math.random() * abc.length)];
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    let key = "";
+    for (let i = 0; i < bytes.length; i++) {
+      key += abc[bytes[i] % abc.length];
     }
     return key;
   };
