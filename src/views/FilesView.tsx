@@ -376,8 +376,8 @@ export const FilesView: React.FC = observer(() => {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        title="Файловое хранилище"
-        description="Корпоративные документы, каталоги подразделений и рабочие материалы."
+        title="Файловое хранилище DMC"
+        description="Дистрибутивы инструкции и полезные материалы"
         actions={
           <>
             <IconButton

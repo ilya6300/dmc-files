@@ -1,6 +1,7 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 import { apiClient } from '../api/client';
 import type { NewsItem } from '../types/api';
+import { extractNewsPlainText, hasValidNewsContent } from '../utils/newsBlocks';
 
 function normalizeNewsItem(raw: Record<string, unknown>): NewsItem {
   return {
@@ -83,7 +84,8 @@ export class NewsStore {
     if (!q) return this.items;
     return this.items.filter(
       (item) =>
-        item.title.toLowerCase().includes(q) || item.body.toLowerCase().includes(q),
+        item.title.toLowerCase().includes(q) ||
+        extractNewsPlainText(item.body).toLowerCase().includes(q),
     );
   }
 
@@ -152,8 +154,11 @@ export class NewsStore {
   async createArticle(payload: { title: string; body: string }): Promise<string | null> {
     const title = payload.title.trim();
     const body = payload.body.trim();
-    if (!title || !body) {
-      return 'Заполните заголовок и текст новости.';
+    if (!title) {
+      return 'Укажите обязательный заголовок новости.';
+    }
+    if (!hasValidNewsContent(body)) {
+      return 'Добавьте хотя бы один блок: подзаголовок, текст или изображение.';
     }
 
     runInAction(() => {
@@ -182,8 +187,11 @@ export class NewsStore {
   ): Promise<string | null> {
     const title = payload.title.trim();
     const body = payload.body.trim();
-    if (!title || !body) {
-      return 'Заполните заголовок и текст новости.';
+    if (!title) {
+      return 'Укажите обязательный заголовок новости.';
+    }
+    if (!hasValidNewsContent(body)) {
+      return 'Добавьте хотя бы один блок: подзаголовок, текст или изображение.';
     }
 
     runInAction(() => {

@@ -9,14 +9,19 @@ import {
   IconButton,
   Input,
   PageHeader,
-  SideDrawer,
   Surface,
-  Textarea,
   useToast,
 } from '@dmc-ui';
+import { NewsBlocksRenderer } from '../components/news/NewsBlocksRenderer';
 import { useStores } from '../stores/RootStore';
 import type { NewsItem } from '../types/api';
 import { formatDateTime } from '../utils/format';
+import {
+  countNewsImages,
+  extractNewsPlainText,
+  parseNewsBody,
+} from '../utils/newsBlocks';
+import { NewsEditorView } from './NewsEditorView';
 
 export const NewsView: React.FC = observer(() => {
   const { authStore, newsStore } = useStores();
@@ -30,17 +35,27 @@ export const NewsView: React.FC = observer(() => {
     void newsStore.loadNews();
   }, [newsStore]);
 
-  const openCreateModal = () => {
+  const openCreatePage = () => {
+    newsStore.clearSelected();
     setEditingArticle(null);
     setEditorOpen(true);
   };
 
-  const openEditModal = (article: NewsItem) => {
+  const openEditPage = (article: NewsItem) => {
     setEditingArticle(article);
     setEditorOpen(true);
   };
 
-  const handleSave = async (payload: { title: string; body: string }): Promise<string | null> => {
+  const closeEditor = () => {
+    setEditorOpen(false);
+    setEditingArticle(null);
+  };
+
+  const handleSave = async (payload: {
+    title: string;
+    body: string;
+  }): Promise<string | null> => {
+    const isEditing = Boolean(editingArticle);
     const err = editingArticle
       ? await newsStore.updateArticle(editingArticle.id, payload)
       : await newsStore.createArticle(payload);
@@ -50,16 +65,32 @@ export const NewsView: React.FC = observer(() => {
     }
 
     setEditorOpen(false);
+    setEditingArticle(null);
     pushToast({
       variant: 'success',
-      title: editingArticle ? 'Новость обновлена' : 'Новость опубликована',
+      title: isEditing ? 'Новость обновлена' : 'Новость опубликована',
     });
     return null;
   };
 
+  // Dedicated Full-Page Create / Edit View
+  if (editorOpen && canPublish) {
+    return (
+      <NewsEditorView
+        article={editingArticle}
+        saving={newsStore.saving}
+        backLabel={newsStore.selectedArticle ? 'Назад к новости' : 'К списку новостей'}
+        onCancel={closeEditor}
+        onSubmit={handleSave}
+      />
+    );
+  }
+
   // Article Detail View
   if (newsStore.selectedArticle) {
     const article = newsStore.selectedArticle;
+    const blocks = parseNewsBody(article.body);
+
     return (
       <div className="flex flex-col gap-5">
         <div className="flex items-center justify-between gap-4">
@@ -74,7 +105,7 @@ export const NewsView: React.FC = observer(() => {
             <Button
               variant="secondary"
               leftIcon={<Pencil className="w-4 h-4" />}
-              onClick={() => openEditModal(article)}
+              onClick={() => openEditPage(article)}
             >
               Редактировать
             </Button>
@@ -82,7 +113,7 @@ export const NewsView: React.FC = observer(() => {
         </div>
 
         <Surface padding="lg">
-          <article className="max-w-3xl">
+          <article className="max-w-3xl mx-auto">
             <div className="flex items-center gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
               {article.author_name ? (
                 <>
@@ -92,23 +123,20 @@ export const NewsView: React.FC = observer(() => {
               ) : null}
               <span>{formatDateTime(article.updated_at ?? article.created_at)}</span>
             </div>
-            <h1 className="mt-2 font-display text-2xl font-bold text-[var(--dmc-color-title)] leading-snug">
+            <h1 className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[var(--dmc-color-title)] leading-tight text-balance">
               {article.title}
             </h1>
-            <Divider className="my-5" />
-            <div className="text-[14px] text-[var(--dmc-color-text-primary)] leading-relaxed whitespace-pre-wrap">
-              {article.body}
-            </div>
+            <Divider className="my-6" />
+            <NewsBlocksRenderer
+              blocks={blocks}
+              emptyFallback={
+                <p className="text-[14px] text-[var(--dmc-color-text-secondary)]">
+                  Содержимое публикации отсутствует.
+                </p>
+              }
+            />
           </article>
         </Surface>
-
-        <NewsEditorModal
-          open={editorOpen}
-          article={editingArticle}
-          saving={newsStore.saving}
-          onClose={() => setEditorOpen(false)}
-          onSubmit={handleSave}
-        />
       </div>
     );
   }
@@ -133,7 +161,7 @@ export const NewsView: React.FC = observer(() => {
               <Button
                 variant="primary"
                 leftIcon={<Plus className="w-4 h-4" />}
-                onClick={openCreateModal}
+                onClick={openCreatePage}
               >
                 Создать новость
               </Button>
@@ -189,7 +217,7 @@ export const NewsView: React.FC = observer(() => {
             }
             action={
               canPublish && !newsStore.searchQuery.trim() ? (
-                <Button variant="primary" size="sm" onClick={openCreateModal}>
+                <Button variant="primary" size="sm" onClick={openCreatePage}>
                   Создать новость
                 </Button>
               ) : undefined
@@ -197,138 +225,68 @@ export const NewsView: React.FC = observer(() => {
           />
         ) : (
           <div className="divide-y divide-[var(--dmc-color-border)]">
-            {newsStore.filteredItems.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 px-5 py-5 hover:bg-[var(--dmc-color-surface-subtle)] transition-colors"
-              >
-                <div
-                  onClick={() => void newsStore.openArticle(item.id)}
-                  className="min-w-0 flex-1 cursor-pointer"
-                >
-                  <div className="flex items-center gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
-                    {item.author_name ? (
-                      <>
-                        <span>{item.author_name}</span>
-                        <span aria-hidden="true">·</span>
-                      </>
-                    ) : null}
-                    <span>{formatDateTime(item.updated_at ?? item.created_at)}</span>
-                  </div>
-                  <h2 className="mt-1.5 font-display text-[16px] font-semibold text-[var(--dmc-color-title)] hover:text-[#2196f3] transition-colors">
-                    {item.title}
-                  </h2>
-                  <p className="mt-1.5 text-[14px] text-[var(--dmc-color-text-secondary)] line-clamp-2 leading-relaxed">
-                    {item.body}
-                  </p>
-                </div>
+            {newsStore.filteredItems.map((item) => {
+              const excerpt = extractNewsPlainText(item.body);
+              const imageCount = countNewsImages(item.body);
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button
-                    variant="secondary"
-                    size="sm"
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 px-5 py-5 hover:bg-[var(--dmc-color-surface-subtle)] transition-colors"
+                >
+                  <div
                     onClick={() => void newsStore.openArticle(item.id)}
+                    className="min-w-0 flex-1 cursor-pointer"
                   >
-                    Читать
-                  </Button>
-                  {canPublish ? (
-                    <IconButton
-                      label={`Редактировать «${item.title}»`}
-                      variant="ghost"
-                      onClick={() => openEditModal(item)}
+                    <div className="flex items-center flex-wrap gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
+                      {item.author_name ? (
+                        <>
+                          <span>{item.author_name}</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      ) : null}
+                      <span>{formatDateTime(item.updated_at ?? item.created_at)}</span>
+                      {imageCount > 0 ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>Изображений: {imageCount}</span>
+                        </>
+                      ) : null}
+                    </div>
+                    <h2 className="mt-1.5 font-display text-[16px] font-semibold text-[var(--dmc-color-title)] hover:text-[#2196f3] transition-colors">
+                      {item.title}
+                    </h2>
+                    {excerpt ? (
+                      <p className="mt-1.5 text-[14px] text-[var(--dmc-color-text-secondary)] line-clamp-2 leading-relaxed">
+                        {excerpt}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void newsStore.openArticle(item.id)}
                     >
-                      <Pencil className="w-4 h-4" />
-                    </IconButton>
-                  ) : null}
+                      Читать
+                    </Button>
+                    {canPublish ? (
+                      <IconButton
+                        label={`Редактировать «${item.title}»`}
+                        variant="ghost"
+                        onClick={() => openEditPage(item)}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </IconButton>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Surface>
-
-      <NewsEditorModal
-        open={editorOpen}
-        article={editingArticle}
-        saving={newsStore.saving}
-        onClose={() => setEditorOpen(false)}
-        onSubmit={handleSave}
-      />
     </div>
   );
 });
-
-interface NewsEditorModalProps {
-  open: boolean;
-  article: NewsItem | null;
-  saving: boolean;
-  onClose: () => void;
-  onSubmit: (payload: { title: string; body: string }) => Promise<string | null>;
-}
-
-const NewsEditorModal: React.FC<NewsEditorModalProps> = ({
-  open,
-  article,
-  saving,
-  onClose,
-  onSubmit,
-}) => {
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setTitle(article?.title ?? '');
-      setBody(article?.body ?? '');
-      setError(null);
-    }
-  }, [open, article]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const err = await onSubmit({ title, body });
-    if (err) setError(err);
-  };
-
-  const editing = Boolean(article);
-
-  return (
-    <SideDrawer
-      open={open}
-      onClose={onClose}
-      title={editing ? 'Редактирование новости' : 'Новая публикация'}
-      description="Укажите заголовок и текст корпоративного объявления."
-      width="lg"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
-            Отмена
-          </Button>
-          <Button type="submit" form="news-editor-form" variant="primary" loading={saving}>
-            {editing ? 'Сохранить изменения' : 'Опубликовать'}
-          </Button>
-        </>
-      }
-    >
-      <form id="news-editor-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        {error ? <Alert variant="error" message={error} /> : null}
-        <Input
-          label="Заголовок"
-          placeholder="Введите заголовок новости"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          autoFocus
-        />
-        <Textarea
-          label="Текст новости"
-          placeholder="Содержимое публикации…"
-          rows={12}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
-      </form>
-    </SideDrawer>
-  );
-};
