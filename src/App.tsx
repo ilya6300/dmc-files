@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { FolderOpen, Loader2, Newspaper, Shield } from 'lucide-react';
-import { AppShell, ToastProvider } from '@dmc-ui';
+import { AppShell, ThemeProvider, ToastProvider } from '@dmc-ui';
 import type { NavItem } from '@dmc-ui';
 import { StoreProvider, useStores } from './stores/RootStore';
 import { AdminView } from './views/AdminView';
@@ -52,9 +52,9 @@ const WorkspaceShell: React.FC = observer(() => {
 
   if (authStore.isInitializing) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-7 h-7 text-blue-700 animate-spin" />
-        <p className="text-sm text-slate-600">Проверка сессии…</p>
+      <div className="min-h-screen bg-[var(--dmc-color-background)] flex flex-col items-center justify-center gap-3">
+        <Loader2 className="w-7 h-7 text-[#2196f3] animate-spin" />
+        <p className="text-[14px] text-[var(--dmc-color-text-secondary)]">Проверка сессии…</p>
       </div>
     );
   }
@@ -65,9 +65,11 @@ const WorkspaceShell: React.FC = observer(() => {
 
   if (!authStore.permissionsLoaded && authStore.isLoadingPermissions) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-7 h-7 text-blue-700 animate-spin" />
-        <p className="text-sm text-slate-600">Загрузка параметров доступа…</p>
+      <div className="min-h-screen bg-[var(--dmc-color-background)] flex flex-col items-center justify-center gap-3">
+        <Loader2 className="w-7 h-7 text-[#2196f3] animate-spin" />
+        <p className="text-[14px] text-[var(--dmc-color-text-secondary)]">
+          Загрузка параметров доступа…
+        </p>
       </div>
     );
   }
@@ -89,10 +91,12 @@ const WorkspaceShell: React.FC = observer(() => {
 
 export default function App() {
   return (
-    <StoreProvider>
-      <ToastProvider>
-        <WorkspaceShell />
-      </ToastProvider>
-    </StoreProvider>
+    <ThemeProvider>
+      <StoreProvider>
+        <ToastProvider>
+          <WorkspaceShell />
+        </ToastProvider>
+      </StoreProvider>
+    </ThemeProvider>
   );
 }

@@ -4,14 +4,14 @@ import { Activity, RefreshCw, Shield, SlidersHorizontal, Users } from 'lucide-re
 import {
   Alert,
   Button,
-  Checkbox,
   Divider,
   EmptyState,
   Input,
-  Modal,
   PageHeader,
   SegmentedTabs,
+  SideDrawer,
   Surface,
+  Switch,
   Table,
   useToast,
 } from '@dmc-ui';
@@ -44,7 +44,7 @@ export const AdminView: React.FC = observer(() => {
         header: 'Дата и время',
         width: '170px',
         render: (row) => (
-          <span className="font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+          <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
             {formatDateTime(row.created_at)}
           </span>
         ),
@@ -55,11 +55,13 @@ export const AdminView: React.FC = observer(() => {
         width: '200px',
         render: (row) => (
           <div className="min-w-0">
-            <div className="text-sm font-medium text-slate-900 truncate">
+            <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)] truncate">
               {row.user_name ?? `ID ${row.user_id}`}
             </div>
             {row.user_name ? (
-              <div className="font-mono text-xs text-slate-500 tabular-nums">ID {row.user_id}</div>
+              <div className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
+                ID {row.user_id}
+              </div>
             ) : null}
           </div>
         ),
@@ -69,14 +71,16 @@ export const AdminView: React.FC = observer(() => {
         header: 'Действие',
         width: '200px',
         render: (row) => (
-          <span className="font-mono text-xs font-medium text-slate-800">{row.action}</span>
+          <span className="font-mono text-xs font-medium text-[var(--dmc-color-title)]">
+            {row.action}
+          </span>
         ),
       },
       {
         key: 'details',
         header: 'Объект / детали',
         render: (row) => (
-          <span className="text-xs text-slate-600 break-words">
+          <span className="text-xs text-[var(--dmc-color-text-secondary)] break-words">
             {[row.target, row.details].filter(Boolean).join(' · ') || '—'}
           </span>
         ),
@@ -92,7 +96,9 @@ export const AdminView: React.FC = observer(() => {
         header: 'ID',
         width: '110px',
         render: (row) => (
-          <span className="font-mono text-xs text-slate-600 tabular-nums">{row.id}</span>
+          <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
+            {row.id}
+          </span>
         ),
       },
       {
@@ -100,11 +106,13 @@ export const AdminView: React.FC = observer(() => {
         header: 'Сотрудник',
         render: (row) => (
           <div className="min-w-0">
-            <div className="text-sm font-medium text-slate-900 truncate">
+            <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)] truncate">
               {row.name ?? `Пользователь #${row.id}`}
             </div>
             {row.email ? (
-              <div className="text-xs text-slate-500 truncate">{row.email}</div>
+              <div className="text-xs text-[var(--dmc-color-text-secondary)] truncate">
+                {row.email}
+              </div>
             ) : null}
           </div>
         ),
@@ -118,7 +126,7 @@ export const AdminView: React.FC = observer(() => {
           if (row.permissions?.perm_news_publish) active.push('Новости');
           if (row.permissions?.perm_users_manage) active.push('Администрирование');
           return (
-            <span className="text-xs text-slate-600">
+            <span className="text-xs text-[var(--dmc-color-text-secondary)]">
               {active.length > 0 ? active.join(' · ') : 'Только чтение'}
             </span>
           );
@@ -180,7 +188,7 @@ export const AdminView: React.FC = observer(() => {
               e.preventDefault();
               void adminStore.loadActivity();
             }}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-4 bg-white items-end"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 p-4 bg-[var(--dmc-color-surface)] items-end"
           >
             <Input
               label="ID пользователя"
@@ -264,10 +272,10 @@ export const AdminView: React.FC = observer(() => {
         <Surface>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">
+              <h2 className="text-[16px] font-semibold text-[var(--dmc-color-title)]">
                 Управление флагами доступа
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-[var(--dmc-color-text-secondary)] mt-0.5">
                 Назначайте права на загрузку файлов, публикацию новостей и администрирование.
               </p>
             </div>
@@ -365,7 +373,7 @@ const PermissionEditorModal: React.FC<{
   };
 
   return (
-    <Modal
+    <SideDrawer
       open={open}
       onClose={onClose}
       title="Настройка прав пользователя"
@@ -374,7 +382,7 @@ const PermissionEditorModal: React.FC<{
           ? `${user.name} (ID ${targetUserId})`
           : 'Укажите идентификатор пользователя и выберите разрешённые действия.'
       }
-      size="sm"
+      width="sm"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
@@ -400,26 +408,52 @@ const PermissionEditorModal: React.FC<{
         <Divider />
 
         <div className="space-y-4">
-          <Checkbox
-            checked={permFilesUpload}
-            onChange={setPermFilesUpload}
-            label="Работа с файлами и папками"
-            description="perm_files_upload — создание/переименование/удаление папок, загрузка и удаление файлов."
-          />
-          <Checkbox
-            checked={permNewsPublish}
-            onChange={setPermNewsPublish}
-            label="Публикация новостей"
-            description="perm_news_publish — создание и редактирование корпоративных новостей."
-          />
-          <Checkbox
-            checked={permUsersManage}
-            onChange={setPermUsersManage}
-            label="Администрирование"
-            description="perm_users_manage — управление правами других пользователей и просмотр журнала действий."
-          />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)]">
+                Работа с файлами и папками
+              </div>
+              <p className="text-[12px] text-[var(--dmc-color-text-secondary)] mt-0.5 leading-relaxed">
+                perm_files_upload — создание/переименование/удаление папок, загрузка и удаление файлов.
+              </p>
+            </div>
+            <Switch
+              checked={permFilesUpload}
+              onChange={setPermFilesUpload}
+            />
+          </div>
+
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)]">
+                Публикация новостей
+              </div>
+              <p className="text-[12px] text-[var(--dmc-color-text-secondary)] mt-0.5 leading-relaxed">
+                perm_news_publish — создание и редактирование корпоративных новостей.
+              </p>
+            </div>
+            <Switch
+              checked={permNewsPublish}
+              onChange={setPermNewsPublish}
+            />
+          </div>
+
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)]">
+                Администрирование
+              </div>
+              <p className="text-[12px] text-[var(--dmc-color-text-secondary)] mt-0.5 leading-relaxed">
+                perm_users_manage — управление правами других пользователей и просмотр журнала действий.
+              </p>
+            </div>
+            <Switch
+              checked={permUsersManage}
+              onChange={setPermUsersManage}
+            />
+          </div>
         </div>
       </form>
-    </Modal>
+    </SideDrawer>
   );
 };

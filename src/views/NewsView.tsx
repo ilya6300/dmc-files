@@ -8,8 +8,8 @@ import {
   EmptyState,
   IconButton,
   Input,
-  Modal,
   PageHeader,
+  SideDrawer,
   Surface,
   Textarea,
   useToast,
@@ -83,7 +83,7 @@ export const NewsView: React.FC = observer(() => {
 
         <Surface padding="lg">
           <article className="max-w-3xl">
-            <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+            <div className="flex items-center gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
               {article.author_name ? (
                 <>
                   <span>{article.author_name}</span>
@@ -92,11 +92,11 @@ export const NewsView: React.FC = observer(() => {
               ) : null}
               <span>{formatDateTime(article.updated_at ?? article.created_at)}</span>
             </div>
-            <h1 className="mt-2 font-display text-2xl font-bold text-slate-900 leading-snug">
+            <h1 className="mt-2 font-display text-2xl font-bold text-[var(--dmc-color-title)] leading-snug">
               {article.title}
             </h1>
             <Divider className="my-5" />
-            <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+            <div className="text-[14px] text-[var(--dmc-color-text-primary)] leading-relaxed whitespace-pre-wrap">
               {article.body}
             </div>
           </article>
@@ -145,8 +145,8 @@ export const NewsView: React.FC = observer(() => {
       {newsStore.error ? <Alert variant="error" message={newsStore.error} /> : null}
 
       <Surface>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5">
-          <span className="text-xs font-medium text-slate-500 tabular-nums">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
+          <span className="text-xs font-medium text-[var(--dmc-color-text-secondary)] tabular-nums">
             Публикаций: {newsStore.filteredItems.length}
           </span>
           <div className="w-full sm:w-72">
@@ -163,12 +163,12 @@ export const NewsView: React.FC = observer(() => {
         <Divider />
 
         {newsStore.loading ? (
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-[var(--dmc-color-border)]">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="p-5 space-y-2.5">
-                <div className="h-3 w-40 rounded bg-slate-100 animate-pulse" />
-                <div className="h-5 w-2/3 rounded bg-slate-100 animate-pulse" />
-                <div className="h-4 w-full rounded bg-slate-100 animate-pulse" />
+                <div className="h-3 w-40 rounded bg-[var(--dmc-color-border)]/60 animate-pulse" />
+                <div className="h-5 w-2/3 rounded bg-[var(--dmc-color-border)]/60 animate-pulse" />
+                <div className="h-4 w-full rounded bg-[var(--dmc-color-border)]/60 animate-pulse" />
               </div>
             ))}
           </div>
@@ -196,17 +196,17 @@ export const NewsView: React.FC = observer(() => {
             }
           />
         ) : (
-          <div className="divide-y divide-slate-200">
+          <div className="divide-y divide-[var(--dmc-color-border)]">
             {newsStore.filteredItems.map((item) => (
               <div
                 key={item.id}
-                className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 px-5 py-5 hover:bg-slate-50/70 transition-colors"
+                className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 px-5 py-5 hover:bg-[var(--dmc-color-surface-subtle)] transition-colors"
               >
                 <div
                   onClick={() => void newsStore.openArticle(item.id)}
                   className="min-w-0 flex-1 cursor-pointer"
                 >
-                  <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                  <div className="flex items-center gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
                     {item.author_name ? (
                       <>
                         <span>{item.author_name}</span>
@@ -215,10 +215,10 @@ export const NewsView: React.FC = observer(() => {
                     ) : null}
                     <span>{formatDateTime(item.updated_at ?? item.created_at)}</span>
                   </div>
-                  <h2 className="mt-1.5 font-display text-base font-semibold text-slate-900 hover:text-blue-700 transition-colors">
+                  <h2 className="mt-1.5 font-display text-[16px] font-semibold text-[var(--dmc-color-title)] hover:text-[#2196f3] transition-colors">
                     {item.title}
                   </h2>
-                  <p className="mt-1.5 text-sm text-slate-600 line-clamp-2 leading-relaxed">
+                  <p className="mt-1.5 text-[14px] text-[var(--dmc-color-text-secondary)] line-clamp-2 leading-relaxed">
                     {item.body}
                   </p>
                 </div>
@@ -295,11 +295,12 @@ const NewsEditorModal: React.FC<NewsEditorModalProps> = ({
   const editing = Boolean(article);
 
   return (
-    <Modal
+    <SideDrawer
       open={open}
       onClose={onClose}
       title={editing ? 'Редактирование новости' : 'Новая публикация'}
-      size="lg"
+      description="Укажите заголовок и текст корпоративного объявления."
+      width="lg"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
@@ -323,11 +324,11 @@ const NewsEditorModal: React.FC<NewsEditorModalProps> = ({
         <Textarea
           label="Текст новости"
           placeholder="Содержимое публикации…"
-          rows={8}
+          rows={12}
           value={body}
           onChange={(e) => setBody(e.target.value)}
         />
       </form>
-    </Modal>
+    </SideDrawer>
   );
 };

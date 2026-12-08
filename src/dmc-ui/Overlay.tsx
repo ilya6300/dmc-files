@@ -42,7 +42,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+      className="dmc-backdrop-animate fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -51,22 +51,27 @@ export const Modal: React.FC<ModalProps> = ({
       aria-labelledby={titleId}
     >
       <div
-        className={`w-full ${widthClass} rounded-lg border border-slate-200 bg-white shadow-xl flex flex-col max-h-[90vh]`}
+        className={`w-full ${widthClass} rounded-[12px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface)] text-[var(--dmc-color-text-primary)] shadow-[var(--dmc-card-shadow)] flex flex-col max-h-[90vh]`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--dmc-color-border)] px-6 py-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold text-slate-900">
+            <h2
+              id={titleId}
+              className="text-[16px] font-semibold text-[var(--dmc-color-title)] leading-[1.3]"
+            >
               {title}
             </h2>
             {description ? (
-              <p className="mt-1 text-xs text-slate-500 leading-relaxed">{description}</p>
+              <p className="mt-1 text-[12px] text-[var(--dmc-color-text-secondary)] leading-relaxed">
+                {description}
+              </p>
             ) : null}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Закрыть окно"
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-[6px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface)] text-[var(--dmc-color-text-secondary)] hover:border-[#2196f3] hover:text-[#2196f3] hover:bg-[var(--dmc-color-focus-bg)] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:shadow-[var(--dmc-focus-ring)]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -75,11 +80,103 @@ export const Modal: React.FC<ModalProps> = ({
         <div className="overflow-y-auto px-6 py-5">{children}</div>
 
         {footer ? (
-          <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50/70 px-6 py-3.5 rounded-b-lg">
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)] px-6 py-3.5 rounded-b-[12px]">
             {footer}
           </div>
         ) : null}
       </div>
+    </div>
+  );
+};
+
+export interface SideDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  title?: string;
+  description?: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  width?: 'sm' | 'md' | 'lg';
+  closeOnBackdrop?: boolean;
+}
+
+/* Equivalent to @dmc/ui SideDrawer with blur backdrop & right slide-in */
+export const SideDrawer: React.FC<SideDrawerProps> = ({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  width = 'md',
+  closeOnBackdrop = true,
+}) => {
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const widthClass = {
+    sm: 'max-w-md',
+    md: 'max-w-lg',
+    lg: 'max-w-2xl',
+  }[width];
+
+  return (
+    <div
+      className="dmc-backdrop-animate fixed inset-0 z-50 flex justify-end"
+      onClick={(e) => {
+        if (closeOnBackdrop && e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={title ? titleId : undefined}
+    >
+      <aside
+        className={`dmc-drawer-animate relative w-full ${widthClass} h-full bg-[var(--dmc-color-surface)] text-[var(--dmc-color-text-primary)] border-l border-[var(--dmc-color-border)] shadow-[var(--dmc-drawer-shadow)] flex flex-col`}
+      >
+        <div className="flex items-start justify-between gap-3 px-6 py-5 border-b border-[var(--dmc-color-border)] shrink-0">
+          <div className="min-w-0">
+            {title ? (
+              <h2
+                id={titleId}
+                className="text-[16px] font-semibold text-[var(--dmc-color-title)] leading-[1.3]"
+              >
+                {title}
+              </h2>
+            ) : null}
+            {description ? (
+              <p className="mt-1 text-[12px] text-[var(--dmc-color-text-secondary)] leading-relaxed">
+                {description}
+              </p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрыть панель"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-[6px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface)] text-[var(--dmc-color-text-secondary)] hover:border-[#2196f3] hover:text-[#2196f3] hover:bg-[var(--dmc-color-focus-bg)] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:shadow-[var(--dmc-focus-ring)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">{children}</div>
+
+        {footer ? (
+          <div className="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)] shrink-0">
+            {footer}
+          </div>
+        ) : null}
+      </aside>
     </div>
   );
 };
@@ -128,7 +225,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         </>
       }
     >
-      <p className="text-sm text-slate-600 leading-relaxed">{description}</p>
+      <p className="text-[14px] text-[var(--dmc-color-text-secondary)] leading-relaxed">
+        {description}
+      </p>
     </Modal>
   );
 };
@@ -183,14 +282,14 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className="inline-flex items-center justify-center w-9 h-9 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+        className="inline-flex items-center justify-center w-9 h-9 rounded-[6px] text-[var(--dmc-color-text-secondary)] hover:text-[#2196f3] hover:bg-[var(--dmc-color-focus-bg)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--dmc-focus-ring)]"
       >
         <MoreHorizontal className="w-4 h-4" />
       </button>
 
       {open ? (
         <div
-          className="absolute right-0 mt-1 w-48 rounded-md border border-slate-200 bg-white py-1 shadow-lg z-30"
+          className="absolute right-0 mt-1 w-48 rounded-[8px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface)] py-1 shadow-[var(--dmc-card-shadow)] z-30"
           role="menu"
         >
           {items.map((item) => (
@@ -203,10 +302,10 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
                 setOpen(false);
                 item.onClick();
               }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium transition-colors cursor-pointer ${
                 item.danger
-                  ? 'text-red-700 hover:bg-red-50'
-                  : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                  ? 'text-[#df2727] hover:bg-[#df2727]/10'
+                  : 'text-[var(--dmc-color-text-primary)] hover:bg-[var(--dmc-color-focus-bg)] hover:text-[#2196f3]'
               }`}
             >
               {item.icon ? <span className="shrink-0">{item.icon}</span> : null}

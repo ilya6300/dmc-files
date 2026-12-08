@@ -152,17 +152,17 @@ export const FilesView: React.FC = observer(() => {
               <button
                 type="button"
                 onClick={() => void filesStore.openFolder(row.item)}
-                className="flex items-center gap-3 text-left font-medium text-slate-900 hover:text-blue-700 transition-colors cursor-pointer min-w-0 max-w-full"
+                className="flex items-center gap-3 text-left font-medium text-[var(--dmc-color-text-primary)] hover:text-[#2196f3] transition-colors cursor-pointer min-w-0 max-w-full"
               >
-                <Folder className="w-4 h-4 text-blue-700 shrink-0 fill-blue-50" />
+                <Folder className="w-4 h-4 text-[#2196f3] shrink-0 fill-[#2196f3]/15" />
                 <span className="truncate">{row.item.name}</span>
               </button>
             );
           }
           return (
             <div className="flex items-center gap-3 min-w-0">
-              <FileText className="w-4 h-4 text-slate-500 shrink-0" />
-              <span className="truncate text-slate-800">{row.item.name}</span>
+              <FileText className="w-4 h-4 text-[var(--dmc-color-text-secondary)] shrink-0" />
+              <span className="truncate text-[var(--dmc-color-text-primary)]">{row.item.name}</span>
             </div>
           );
         },
@@ -173,7 +173,7 @@ export const FilesView: React.FC = observer(() => {
         align: 'right',
         width: '120px',
         render: (row) => (
-          <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+          <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
             {row.kind === 'file' ? formatBytes(row.item.size) : '—'}
           </span>
         ),
@@ -184,7 +184,7 @@ export const FilesView: React.FC = observer(() => {
         align: 'right',
         width: '170px',
         render: (row) => (
-          <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+          <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
             {formatDateTime(row.item.updated_at ?? row.item.created_at)}
           </span>
         ),
@@ -293,13 +293,13 @@ export const FilesView: React.FC = observer(() => {
       ) : null}
 
       <Surface>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 bg-white">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 bg-[var(--dmc-color-surface)]">
           <div className="flex flex-col gap-1 min-w-0">
             <Breadcrumbs
               items={breadcrumbItems}
               onNavigate={(idx) => void filesStore.navigateToBreadcrumb(idx)}
             />
-            <div className="flex items-center gap-2 px-2 text-xs text-slate-500 tabular-nums">
+            <div className="flex items-center gap-2 px-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
               <span>Папок: {filesStore.folders.length}</span>
               <span aria-hidden="true">·</span>
               <span>Файлов: {filesStore.files.length}</span>

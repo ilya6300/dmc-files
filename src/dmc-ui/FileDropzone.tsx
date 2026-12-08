@@ -38,21 +38,21 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
           handleFiles(e.dataTransfer.files);
         }
       }}
-      className={`flex flex-col sm:flex-row items-center justify-between gap-4 rounded-lg border border-dashed px-5 py-4 transition-colors duration-150 ${
+      className={`flex flex-col sm:flex-row items-center justify-between gap-4 rounded-[12px] border border-dashed px-5 py-4 transition-colors duration-150 ${
         dragOver
-          ? 'border-blue-600 bg-blue-50/70'
-          : 'border-slate-300 bg-slate-50/60 hover:border-slate-400'
+          ? 'border-[#2196f3] bg-[var(--dmc-color-focus-bg)]'
+          : 'border-[var(--dmc-color-chip-idle-border)] bg-[var(--dmc-color-surface)] hover:border-[#2196f3]/70'
       } ${disabled ? 'opacity-60 pointer-events-none' : ''}`}
     >
       <div className="flex items-center gap-3.5 min-w-0">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-blue-700">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-focus-bg)] text-[#2196f3]">
           <UploadCloud className="w-5 h-5" />
         </div>
         <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-900">
+          <p className="text-[14px] font-medium text-[var(--dmc-color-text-primary)]">
             Перетащите файлы сюда или выберите с устройства
           </p>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-[12px] text-[var(--dmc-color-text-secondary)] mt-0.5">
             Файлы загрузятся в текущую открытую директорию
           </p>
         </div>
@@ -67,7 +67,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       />
 
       <Button
-        variant="secondary"
+        variant="outline"
         size="sm"
         loading={loading}
         disabled={disabled}
