@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { makeAutoObservable, runInAction } from 'mobx';
 import { ApiError, apiClient } from '../api/client';
 import type { FileItem, FolderBreadcrumb, FolderItem } from '../types/api';
@@ -22,6 +23,20 @@ export interface UploadTreeResult {
   foldersReused: number;
   skippedSystemCount: number;
   errors: string[];
+}
+
+export interface DownloadProgressState {
+  phase: 'scanning' | 'downloading' | 'packing';
+  label: string;
+  completed: number;
+  total: number;
+  currentName: string;
+}
+
+export interface ArchiveDownloadResult {
+  error: string | null;
+  cancelled?: boolean;
+  fileCount?: number;
 }
 
 function normalizeList<T>(raw: unknown): T[] {
@@ -73,6 +88,86 @@ function extractCreatedFolderId(raw: unknown): string | null {
   return null;
 }
 
+function mapRawFile(item: Record<string, unknown>): FileItem {
+  const resolvedName = String(
+    item.display_name ?? item.name ?? item.filename ?? '',
+  );
+  const resolvedSize =
+    typeof item.size_bytes === 'number'
+      ? item.size_bytes
+      : typeof item.size === 'number'
+        ? item.size
+        : undefined;
+  const resolvedMime =
+    typeof item.mime_type === 'string'
+      ? item.mime_type
+      : typeof item.content_type === 'string'
+        ? item.content_type
+        : null;
+  return {
+    id: String(item.id ?? ''),
+    name: resolvedName,
+    display_name: resolvedName,
+    folder_id:
+      item.folder_id !== null && item.folder_id !== undefined
+        ? String(item.folder_id)
+        : null,
+    size: resolvedSize,
+    size_bytes: resolvedSize,
+    mime_type: resolvedMime,
+    created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
+    updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
+  };
+}
+
+function sanitizeArchiveSegment(name: string, fallback: string): string {
+  const cleaned = name
+    .replace(/[/\\:\*\?"<>|\x00-\x1f\x7f]/g, '_')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return fallback;
+  }
+  return cleaned;
+}
+
+function deduplicateZipEntryName(
+  desiredName: string,
+  usedNames: Set<string>,
+): string {
+  const lower = desiredName.toLowerCase();
+  if (!usedNames.has(lower)) {
+    usedNames.add(lower);
+    return desiredName;
+  }
+
+  const dotIdx = desiredName.lastIndexOf('.');
+  const hasExt = dotIdx > 0;
+  const stem = hasExt ? desiredName.slice(0, dotIdx) : desiredName;
+  const ext = hasExt ? desiredName.slice(dotIdx) : '';
+
+  let counter = 2;
+  while (true) {
+    const candidate = `${stem} (${counter})${ext}`;
+    const candidateLower = candidate.toLowerCase();
+    if (!usedNames.has(candidateLower)) {
+      usedNames.add(candidateLower);
+      return candidate;
+    }
+    counter += 1;
+  }
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+}
+
 export class FilesStore {
   currentFolderId: string | null = null;
   breadcrumbs: FolderBreadcrumb[] = [{ id: null, name: 'Корневой каталог' }];
@@ -87,15 +182,22 @@ export class FilesStore {
   uploadProgress: UploadProgressState | null = null;
   mutating = false;
   downloadingId: string | null = null;
+  downloadingArchive = false;
+  downloadProgress: DownloadProgressState | null = null;
   error: string | null = null;
 
   private directoryAbortController: AbortController | null = null;
   private directoryRequestId = 0;
+  private downloadAbortController: AbortController | null = null;
 
   constructor() {
-    makeAutoObservable<FilesStore, 'directoryAbortController' | 'directoryRequestId'>(this, {
+    makeAutoObservable<
+      FilesStore,
+      'directoryAbortController' | 'directoryRequestId' | 'downloadAbortController'
+    >(this, {
       directoryAbortController: false,
       directoryRequestId: false,
+      downloadAbortController: false,
     });
   }
 
@@ -103,6 +205,8 @@ export class FilesStore {
     this.directoryAbortController?.abort();
     this.directoryAbortController = null;
     this.directoryRequestId += 1;
+    this.downloadAbortController?.abort();
+    this.downloadAbortController = null;
     this.currentFolderId = null;
     this.breadcrumbs = [{ id: null, name: 'Корневой каталог' }];
     this.folders = [];
@@ -114,7 +218,13 @@ export class FilesStore {
     this.uploadProgress = null;
     this.mutating = false;
     this.downloadingId = null;
+    this.downloadingArchive = false;
+    this.downloadProgress = null;
     this.error = null;
+  }
+
+  cancelArchiveDownload(): void {
+    this.downloadAbortController?.abort();
   }
 
   setUploadProgress(progress: UploadProgressState | null): void {
@@ -170,37 +280,7 @@ export class FilesStore {
 
       runInAction(() => {
         this.folders = normalizeList<Record<string, unknown>>(rawFolders).map(mapRawFolder);
-        this.files = normalizeList<Record<string, unknown>>(rawFiles).map((item) => {
-          const resolvedName = String(
-            item.display_name ?? item.name ?? item.filename ?? '',
-          );
-          const resolvedSize =
-            typeof item.size_bytes === 'number'
-              ? item.size_bytes
-              : typeof item.size === 'number'
-                ? item.size
-                : undefined;
-          const resolvedMime =
-            typeof item.mime_type === 'string'
-              ? item.mime_type
-              : typeof item.content_type === 'string'
-                ? item.content_type
-                : null;
-          return {
-            id: String(item.id ?? ''),
-            name: resolvedName,
-            display_name: resolvedName,
-            folder_id:
-              item.folder_id !== null && item.folder_id !== undefined
-                ? String(item.folder_id)
-                : null,
-            size: resolvedSize,
-            size_bytes: resolvedSize,
-            mime_type: resolvedMime,
-            created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
-            updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
-          };
-        });
+        this.files = normalizeList<Record<string, unknown>>(rawFiles).map(mapRawFile);
         this.loading = false;
       });
     } catch (err) {
@@ -688,6 +768,34 @@ export class FilesStore {
     );
   }
 
+  private async fetchChildFoldersWithSignal(
+    parentId: string | null,
+    signal?: AbortSignal,
+  ): Promise<FolderItem[]> {
+    const foldersPath = parentId
+      ? `/folders?parent_id=${encodeURIComponent(parentId)}`
+      : '/folders';
+    const rawFolders = await apiClient.request<unknown>(foldersPath, {
+      method: 'GET',
+      signal,
+    });
+    return normalizeList<Record<string, unknown>>(rawFolders).map(mapRawFolder);
+  }
+
+  private async fetchFolderFiles(
+    folderId: string | null,
+    signal?: AbortSignal,
+  ): Promise<FileItem[]> {
+    const filesPath = folderId
+      ? `/files?folder_id=${encodeURIComponent(folderId)}`
+      : '/files';
+    const rawFiles = await apiClient.request<unknown>(filesPath, {
+      method: 'GET',
+      signal,
+    });
+    return normalizeList<Record<string, unknown>>(rawFiles).map(mapRawFile);
+  }
+
   async downloadFile(file: FileItem): Promise<string | null> {
     runInAction(() => {
       this.downloadingId = file.id;
@@ -702,22 +810,220 @@ export class FilesStore {
         },
       );
 
-      const safeFilename =
-        file.name.replace(/[/\\\x00-\x1f\x7f]/g, '_').trim() || 'download';
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = safeFilename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+      const safeFilename = sanitizeArchiveSegment(file.name, 'download');
+      triggerBlobDownload(blob, safeFilename);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Не удалось скачать файл.';
     } finally {
       runInAction(() => {
         this.downloadingId = null;
+      });
+    }
+  }
+
+  async downloadFolder(folder: FolderItem): Promise<ArchiveDownloadResult> {
+    runInAction(() => {
+      this.downloadingId = folder.id;
+    });
+    try {
+      return await this.downloadSelection({
+        folders: [folder],
+        files: [],
+        archiveName: folder.name,
+      });
+    } finally {
+      runInAction(() => {
+        this.downloadingId = null;
+      });
+    }
+  }
+
+  async downloadSelection(selection: {
+    folders: FolderItem[];
+    files: FileItem[];
+    archiveName?: string;
+  }): Promise<ArchiveDownloadResult> {
+    if (selection.folders.length === 0 && selection.files.length === 0) {
+      return { error: 'Выберите хотя бы один файл или папку.' };
+    }
+
+    if (selection.folders.length === 0 && selection.files.length === 1) {
+      const err = await this.downloadFile(selection.files[0]);
+      return { error: err, fileCount: err ? 0 : 1 };
+    }
+
+    if (this.downloadingArchive) {
+      return { error: 'Дождитесь завершения текущего скачивания архива.' };
+    }
+
+    const controller = new AbortController();
+    this.downloadAbortController = controller;
+
+    const fallbackArchiveName =
+      selection.folders.length === 1 && selection.files.length === 0
+        ? selection.folders[0].name
+        : this.breadcrumbs[this.breadcrumbs.length - 1]?.name || 'DMC_Archive';
+    const archiveBase = sanitizeArchiveSegment(
+      selection.archiveName ?? fallbackArchiveName,
+      'DMC_Archive',
+    );
+    const label =
+      selection.folders.length === 1 && selection.files.length === 0
+        ? `Папка «${selection.folders[0].name}»`
+        : `Выбранные объекты (${selection.folders.length + selection.files.length})`;
+
+    runInAction(() => {
+      this.downloadingArchive = true;
+      this.downloadProgress = {
+        phase: 'scanning',
+        label,
+        completed: 0,
+        total: 0,
+        currentName: '',
+      };
+    });
+
+    try {
+      const zipFolders: string[] = [];
+      const fileEntries: Array<{ file: FileItem; zipPath: string }> = [];
+      const rootUsedNames = new Set<string>();
+      const visitedFolderIds = new Set<string>();
+
+      const walkFolder = async (
+        folder: FolderItem,
+        parentPrefix: string,
+        parentUsedNames: Set<string>,
+      ): Promise<void> => {
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        if (visitedFolderIds.has(folder.id)) return;
+        visitedFolderIds.add(folder.id);
+
+        const safeFolderName = deduplicateZipEntryName(
+          sanitizeArchiveSegment(folder.name, 'folder'),
+          parentUsedNames,
+        );
+        const currentPrefix = parentPrefix
+          ? `${parentPrefix}/${safeFolderName}`
+          : safeFolderName;
+
+        zipFolders.push(currentPrefix);
+
+        runInAction(() => {
+          if (this.downloadProgress) {
+            this.downloadProgress = {
+              ...this.downloadProgress,
+              currentName: currentPrefix,
+            };
+          }
+        });
+
+        const [childFolders, childFiles] = await Promise.all([
+          this.fetchChildFoldersWithSignal(folder.id, controller.signal),
+          this.fetchFolderFiles(folder.id, controller.signal),
+        ]);
+
+        const childUsedNames = new Set<string>();
+        for (const file of childFiles) {
+          const safeFileName = deduplicateZipEntryName(
+            sanitizeArchiveSegment(file.name, 'file'),
+            childUsedNames,
+          );
+          fileEntries.push({
+            file,
+            zipPath: `${currentPrefix}/${safeFileName}`,
+          });
+        }
+
+        for (const subFolder of childFolders) {
+          await walkFolder(subFolder, currentPrefix, childUsedNames);
+        }
+      };
+
+      for (const file of selection.files) {
+        const safeFileName = deduplicateZipEntryName(
+          sanitizeArchiveSegment(file.name, 'file'),
+          rootUsedNames,
+        );
+        fileEntries.push({
+          file,
+          zipPath: safeFileName,
+        });
+      }
+
+      for (const folder of selection.folders) {
+        await walkFolder(folder, '', rootUsedNames);
+      }
+
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const zip = new JSZip();
+      for (const dirPath of zipFolders) {
+        zip.folder(dirPath);
+      }
+
+      const totalFiles = fileEntries.length;
+      for (let i = 0; i < totalFiles; i += 1) {
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const entry = fileEntries[i];
+        runInAction(() => {
+          this.downloadProgress = {
+            phase: 'downloading',
+            label,
+            completed: i,
+            total: totalFiles,
+            currentName: entry.file.name,
+          };
+        });
+
+        const blob = await this.fetchFileContent(entry.file.id, controller.signal);
+        zip.file(entry.zipPath, blob);
+      }
+
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      runInAction(() => {
+        this.downloadProgress = {
+          phase: 'packing',
+          label,
+          completed: totalFiles,
+          total: totalFiles,
+          currentName: `${archiveBase}.zip`,
+        };
+      });
+
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      triggerBlobDownload(zipBlob, `${archiveBase}.zip`);
+      return { error: null, fileCount: totalFiles };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { error: null, cancelled: true };
+      }
+      return {
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Не удалось сформировать архив для скачивания.',
+      };
+    } finally {
+      if (this.downloadAbortController === controller) {
+        this.downloadAbortController = null;
+      }
+      runInAction(() => {
+        this.downloadingArchive = false;
+        this.downloadProgress = null;
       });
     }
   }

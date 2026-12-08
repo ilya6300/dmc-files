@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import {
+  Check,
   Download,
   Eye,
   FileText,
   Folder,
   FolderInput,
   FolderPlus,
+  Loader2,
+  Minus,
   Pencil,
   RefreshCw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   Alert,
@@ -56,10 +60,15 @@ export const FilesView: React.FC = observer(() => {
   const [moveTarget, setMoveTarget] = useState<DirectoryRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DirectoryRow | null>(null);
   const [previewTarget, setPreviewTarget] = useState<FileItem | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     void filesStore.loadDirectory(filesStore.currentFolderId);
   }, [filesStore]);
+
+  useEffect(() => {
+    setSelectedKeys(new Set());
+  }, [filesStore.currentFolderId]);
 
   const rows: DirectoryRow[] = useMemo(() => {
     const folderRows: DirectoryRow[] = filesStore.filteredFolders.map((item) => ({
@@ -74,6 +83,38 @@ export const FilesView: React.FC = observer(() => {
     }));
     return [...folderRows, ...fileRows];
   }, [filesStore.filteredFolders, filesStore.filteredFiles]);
+
+  const visibleSelectedRows = useMemo(
+    () => rows.filter((row) => selectedKeys.has(row.id)),
+    [rows, selectedKeys],
+  );
+
+  const allVisibleSelected =
+    rows.length > 0 && visibleSelectedRows.length === rows.length;
+  const someVisibleSelected =
+    visibleSelectedRows.length > 0 && visibleSelectedRows.length < rows.length;
+
+  const toggleRowSelection = useCallback((rowId: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) {
+        next.delete(rowId);
+      } else {
+        next.add(rowId);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleAllSelection = useCallback(() => {
+    setSelectedKeys((prev) => {
+      const allSelected = rows.length > 0 && rows.every((r) => prev.has(r.id));
+      if (allSelected) {
+        return new Set();
+      }
+      return new Set(rows.map((r) => r.id));
+    });
+  }, [rows]);
 
   const handleUpload = useCallback(
     async (selectedFiles: File[]) => {
@@ -210,6 +251,76 @@ export const FilesView: React.FC = observer(() => {
     [filesStore, pushToast],
   );
 
+  const handleDownloadFolder = useCallback(
+    async (folder: FolderItem) => {
+      const result = await filesStore.downloadFolder(folder);
+      if (result.cancelled) {
+        pushToast({
+          variant: 'info',
+          title: 'Скачивание отменено',
+        });
+        return;
+      }
+      if (result.error) {
+        pushToast({
+          variant: 'error',
+          title: 'Не удалось скачать папку',
+          description: result.error,
+        });
+        return;
+      }
+      pushToast({
+        variant: 'success',
+        title: `Папка «${folder.name}» скачана`,
+        description:
+          result.fileCount !== undefined
+            ? `Файлов в архиве: ${result.fileCount}`
+            : undefined,
+      });
+    },
+    [filesStore, pushToast],
+  );
+
+  const handleBulkDownload = useCallback(async () => {
+    const selectedFolders = visibleSelectedRows
+      .filter((r): r is Extract<DirectoryRow, { kind: 'folder' }> => r.kind === 'folder')
+      .map((r) => r.item);
+    const selectedFiles = visibleSelectedRows
+      .filter((r): r is Extract<DirectoryRow, { kind: 'file' }> => r.kind === 'file')
+      .map((r) => r.item);
+
+    const result = await filesStore.downloadSelection({
+      folders: selectedFolders,
+      files: selectedFiles,
+    });
+
+    if (result.cancelled) {
+      pushToast({
+        variant: 'info',
+        title: 'Скачивание отменено',
+      });
+      return;
+    }
+    if (result.error) {
+      pushToast({
+        variant: 'error',
+        title: 'Ошибка группового скачивания',
+        description: result.error,
+      });
+      return;
+    }
+    if (selectedFolders.length > 0 || selectedFiles.length > 1) {
+      pushToast({
+        variant: 'success',
+        title: 'Архив сформирован и скачан',
+        description:
+          result.fileCount !== undefined
+            ? `Файлов в архиве: ${result.fileCount}`
+            : undefined,
+      });
+    }
+  }, [filesStore, pushToast, visibleSelectedRows]);
+
   const moveOptions: SelectOption[] = useMemo(() => {
     const excludedId = moveTarget?.kind === 'folder' ? moveTarget.item.id : null;
     const base = [{ value: '', label: 'Корневой каталог' }];
@@ -221,6 +332,26 @@ export const FilesView: React.FC = observer(() => {
 
   const columns: TableColumn<DirectoryRow>[] = useMemo(
     () => [
+      {
+        key: 'select',
+        width: '44px',
+        header: (
+          <TableCheckbox
+            checked={allVisibleSelected}
+            indeterminate={someVisibleSelected}
+            disabled={rows.length === 0 || filesStore.loading}
+            label="Выбрать все файлы и папки"
+            onChange={toggleAllSelection}
+          />
+        ),
+        render: (row) => (
+          <TableCheckbox
+            checked={selectedKeys.has(row.id)}
+            label={`Выбрать ${row.item.name}`}
+            onChange={() => toggleRowSelection(row.id)}
+          />
+        ),
+      },
       {
         key: 'name',
         header: 'Название',
@@ -349,19 +480,56 @@ export const FilesView: React.FC = observer(() => {
               {row.kind === 'file' ? (
                 <IconButton
                   label={`Скачать ${row.item.name}`}
-                  disabled={filesStore.downloadingId === row.item.id}
+                  disabled={
+                    filesStore.downloadingId === row.item.id ||
+                    filesStore.downloadingArchive
+                  }
                   onClick={() => void handleDownload(row.item)}
                 >
-                  <Download className="w-4 h-4" />
+                  {filesStore.downloadingId === row.item.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
                 </IconButton>
-              ) : null}
+              ) : (
+                <IconButton
+                  label={`Скачать папку ${row.item.name} (ZIP)`}
+                  disabled={
+                    filesStore.downloadingId === row.item.id ||
+                    filesStore.downloadingArchive
+                  }
+                  onClick={() => void handleDownloadFolder(row.item)}
+                >
+                  {filesStore.downloadingId === row.item.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                </IconButton>
+              )}
               {canWrite ? <DropdownMenu items={menuItems} /> : null}
             </div>
           );
         },
       },
     ],
-    [canWrite, filesStore, filesStore.downloadingId, handleDownload, openMoveDialog],
+    [
+      allVisibleSelected,
+      canWrite,
+      filesStore,
+      filesStore.downloadingArchive,
+      filesStore.downloadingId,
+      filesStore.loading,
+      handleDownload,
+      handleDownloadFolder,
+      openMoveDialog,
+      rows.length,
+      selectedKeys,
+      someVisibleSelected,
+      toggleAllSelection,
+      toggleRowSelection,
+    ],
   );
 
   const breadcrumbItems = useMemo(
@@ -453,11 +621,68 @@ export const FilesView: React.FC = observer(() => {
 
         <Divider />
 
+        {visibleSelectedRows.length > 0 ? (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3 bg-[var(--dmc-color-focus-bg)]">
+              <div className="flex items-center flex-wrap gap-2 text-[13px] text-[var(--dmc-color-text-primary)] tabular-nums">
+                <span className="font-semibold">
+                  Выбрано: {visibleSelectedRows.length}
+                </span>
+                <span aria-hidden="true" className="text-[var(--dmc-color-text-secondary)]">
+                  ·
+                </span>
+                <span className="text-xs text-[var(--dmc-color-text-secondary)]">
+                  Папок:{' '}
+                  {visibleSelectedRows.filter((r) => r.kind === 'folder').length}
+                  {' · '}Файлов:{' '}
+                  {visibleSelectedRows.filter((r) => r.kind === 'file').length}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<X className="w-3.5 h-3.5" />}
+                  onClick={() => setSelectedKeys(new Set())}
+                  disabled={filesStore.downloadingArchive}
+                >
+                  Снять выделение
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Download className="w-4 h-4" />}
+                  loading={filesStore.downloadingArchive}
+                  onClick={() => void handleBulkDownload()}
+                >
+                  {visibleSelectedRows.length === 1 &&
+                  visibleSelectedRows[0].kind === 'file'
+                    ? 'Скачать файл'
+                    : 'Скачать выбранное (ZIP)'}
+                </Button>
+              </div>
+            </div>
+            <Divider />
+          </>
+        ) : null}
+
+        {filesStore.downloadProgress ? (
+          <>
+            <DownloadProgressBar
+              progress={filesStore.downloadProgress}
+              onCancel={() => filesStore.cancelArchiveDownload()}
+            />
+            <Divider />
+          </>
+        ) : null}
+
         <Table
           columns={columns}
           data={rows}
           rowKey={(row) => row.id}
           loading={filesStore.loading}
+          isRowSelected={(row) => selectedKeys.has(row.id)}
           emptyState={
             <EmptyState
               icon={<Folder className="w-5 h-5" />}
@@ -733,5 +958,117 @@ const MoveModal: React.FC<{
         />
       </form>
     </Modal>
+  );
+};
+
+const TableCheckbox: React.FC<{
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  label: string;
+  onChange: () => void;
+}> = ({ checked, indeterminate = false, disabled = false, label, onChange }) => {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={indeterminate ? 'mixed' : checked}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange();
+      }}
+      className={`w-[18px] h-[18px] rounded-[4px] border inline-flex items-center justify-center shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:shadow-[var(--dmc-focus-ring)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
+        checked || indeterminate
+          ? 'bg-[#2196f3] border-[#2196f3] text-white'
+          : 'bg-[var(--dmc-color-surface)] border-[var(--dmc-color-chip-idle-border)] hover:border-[#2196f3]'
+      }`}
+    >
+      {indeterminate ? (
+        <Minus className="w-3 h-3 stroke-[2.5]" />
+      ) : checked ? (
+        <Check className="w-3 h-3 stroke-[2.5]" />
+      ) : null}
+    </button>
+  );
+};
+
+const DownloadProgressBar: React.FC<{
+  progress: NonNullable<ReturnType<typeof useStores>['filesStore']['downloadProgress']>;
+  onCancel: () => void;
+}> = ({ progress, onCancel }) => {
+  const ratio =
+    progress.total > 0
+      ? Math.min(1, Math.max(0, progress.completed / progress.total))
+      : 0;
+  const percent = Math.round(ratio * 100);
+
+  const phaseText =
+    progress.phase === 'scanning'
+      ? `Подготовка архива · ${progress.label}`
+      : progress.phase === 'packing'
+        ? `Упаковка ZIP · ${progress.currentName}`
+        : `Скачивание файлов (${progress.completed} / ${progress.total})`;
+
+  return (
+    <div
+      aria-live="polite"
+      className="px-5 py-3 bg-[var(--dmc-color-surface-subtle)] flex flex-col gap-2"
+    >
+      <div className="flex items-center justify-between gap-4 text-[12px]">
+        <div className="flex items-center gap-2 min-w-0">
+          <Loader2 className="w-3.5 h-3.5 text-[#2196f3] animate-spin shrink-0" />
+          <span className="font-medium text-[var(--dmc-color-text-primary)] whitespace-nowrap shrink-0">
+            {phaseText}
+          </span>
+          {progress.phase !== 'packing' && progress.currentName ? (
+            <>
+              <span
+                aria-hidden="true"
+                className="text-[var(--dmc-color-text-secondary)] shrink-0"
+              >
+                ·
+              </span>
+              <span
+                className="truncate text-[var(--dmc-color-text-secondary)]"
+                title={progress.currentName}
+              >
+                {progress.currentName}
+              </span>
+            </>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          {progress.total > 0 ? (
+            <span className="font-mono text-[12px] text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
+              {percent}%
+            </span>
+          ) : null}
+          <Button variant="ghost" size="sm" onClick={onCancel}>
+            Отмена
+          </Button>
+        </div>
+      </div>
+
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={progress.total || 100}
+        aria-valuenow={progress.completed}
+        className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--dmc-color-border)]"
+      >
+        {progress.total > 0 ? (
+          <div
+            className="h-full w-full origin-left rounded-full bg-[#2196f3] transition-transform duration-150 ease-out"
+            style={{ transform: `scaleX(${ratio})` }}
+          />
+        ) : (
+          <div className="h-full w-1/3 rounded-full bg-[#2196f3]/75 animate-pulse" />
+        )}
+      </div>
+    </div>
   );
 };

@@ -41,7 +41,7 @@ export const Modal: React.FC<ModalProps> = ({
     lg: 'max-w-2xl',
   }[size];
 
-  return (
+  const modalContent = (
     <div
       className="dmc-backdrop-animate fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={(e) => {
@@ -88,6 +88,9 @@ export const Modal: React.FC<ModalProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 };
 
 export interface SideDrawerProps {
@@ -131,7 +134,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
     lg: 'max-w-2xl',
   }[width];
 
-  return (
+  const drawerContent = (
     <div
       className="dmc-backdrop-animate fixed inset-0 z-50 flex justify-end"
       onClick={(e) => {
@@ -180,6 +183,9 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
       </aside>
     </div>
   );
+
+  if (typeof document === 'undefined') return drawerContent;
+  return createPortal(drawerContent, document.body);
 };
 
 export interface ConfirmDialogProps {

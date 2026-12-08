@@ -3,7 +3,7 @@ import { AlertCircle, CheckCircle2, ChevronRight, Home, Info } from 'lucide-reac
 
 export interface TableColumn<T> {
   key: string;
-  header: string;
+  header: React.ReactNode;
   align?: 'left' | 'right';
   width?: string;
   render: (row: T) => React.ReactNode;
@@ -17,6 +17,7 @@ export interface TableProps<T> {
   skeletonCount?: number;
   emptyState?: React.ReactNode;
   onRowClick?: (row: T) => void;
+  isRowSelected?: (row: T) => boolean;
 }
 
 export function Table<T>({
@@ -27,6 +28,7 @@ export function Table<T>({
   skeletonCount = 5,
   emptyState,
   onRowClick,
+  isRowSelected,
 }: TableProps<T>) {
   if (!loading && data.length === 0 && emptyState) {
     return <>{emptyState}</>;
@@ -61,16 +63,20 @@ export function Table<T>({
                   ))}
                 </tr>
               ))
-            : data.map((row) => (
-                <tr
-                  key={rowKey(row)}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={`h-11 transition-colors duration-100 ${
-                    onRowClick
-                      ? 'hover:bg-[var(--dmc-color-focus-bg)] cursor-pointer'
-                      : 'hover:bg-[var(--dmc-color-surface-subtle)]'
-                  }`}
-                >
+            : data.map((row) => {
+                const selected = isRowSelected?.(row) ?? false;
+                return (
+                  <tr
+                    key={rowKey(row)}
+                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    className={`h-11 transition-colors duration-100 ${
+                      selected
+                        ? 'bg-[var(--dmc-color-focus-bg)]/60'
+                        : onRowClick
+                          ? 'hover:bg-[var(--dmc-color-focus-bg)]'
+                          : 'hover:bg-[var(--dmc-color-surface-subtle)]'
+                    } ${onRowClick ? 'cursor-pointer' : ''}`}
+                  >
                   {columns.map((col) => (
                     <td
                       key={col.key}
@@ -82,7 +88,8 @@ export function Table<T>({
                     </td>
                   ))}
                 </tr>
-              ))}
+                );
+              })}
         </tbody>
       </table>
     </div>

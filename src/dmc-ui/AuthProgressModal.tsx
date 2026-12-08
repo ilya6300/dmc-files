@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Loader2 } from 'lucide-react';
 import { Button } from './Button';
 
@@ -39,7 +40,7 @@ export const AuthProgressModal: React.FC<AuthProgressModalProps> = ({
       ? Math.min(100, Math.round(((doneCount + activeCount * 0.5) / steps.length) * 100))
       : 35;
 
-  return (
+  const modalContent = (
     <div
       className="dmc-backdrop-animate fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
@@ -154,4 +155,7 @@ export const AuthProgressModal: React.FC<AuthProgressModalProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 };
