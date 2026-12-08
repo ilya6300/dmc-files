@@ -51,7 +51,7 @@ export type {
 } from './DataDisplay';
 
 export { FileDropzone } from './FileDropzone';
-export type { FileDropzoneProps } from './FileDropzone';
+export type { FileDropzoneProgress, FileDropzoneProps } from './FileDropzone';
 
 export { BrandLogo, AppShell, PageHeader, Surface, Box, Divider } from './Layout';
 export type {

@@ -34,6 +34,7 @@ import {
 import type { DropdownMenuItem, SelectOption, TableColumn } from '@dmc-ui';
 import { useStores } from '../stores/RootStore';
 import type { FileItem, FolderItem } from '../types/api';
+import type { UploadTreePayload } from '../utils/folderUpload';
 import {
   formatBytes,
   formatDateTime,
@@ -88,6 +89,67 @@ export const FilesView: React.FC = observer(() => {
           variant: 'error',
           title: 'Ошибка загрузки файла',
           description: msg,
+        });
+      }
+    },
+    [filesStore, pushToast],
+  );
+
+  const handleUploadTree = useCallback(
+    async (payload: UploadTreePayload) => {
+      const result = await filesStore.uploadTree(payload);
+      const summaryParts: string[] = [];
+      if (result.foldersCreated > 0) {
+        summaryParts.push(`создано папок: ${result.foldersCreated}`);
+      }
+      if (result.foldersReused > 0) {
+        summaryParts.push(`существующих папок: ${result.foldersReused}`);
+      }
+      if (result.filesSucceeded > 0) {
+        summaryParts.push(`загружено файлов: ${result.filesSucceeded}`);
+      }
+      if (result.filesSkipped > 0) {
+        summaryParts.push(`пропущено дубликатов: ${result.filesSkipped}`);
+      }
+
+      if (result.filesSucceeded > 0 || result.foldersCreated > 0) {
+        pushToast({
+          variant: 'success',
+          title:
+            result.foldersCreated > 0 || result.foldersReused > 0
+              ? 'Загрузка папки завершена'
+              : `Загружено файлов: ${result.filesSucceeded}`,
+          description: summaryParts.join(' · ') || undefined,
+        });
+      } else if (result.filesSkipped > 0 && result.errors.length === 0) {
+        pushToast({
+          variant: 'info',
+          title: 'Новые файлы не добавлены',
+          description:
+            summaryParts.join(' · ') ||
+            'Все выбранные файлы уже существуют в целевых папках.',
+        });
+      } else if (result.foldersReused > 0 && result.errors.length === 0) {
+        pushToast({
+          variant: 'info',
+          title: 'Структура папок уже существует',
+          description: summaryParts.join(' · '),
+        });
+      }
+
+      const maxErrorToasts = 5;
+      for (const msg of result.errors.slice(0, maxErrorToasts)) {
+        pushToast({
+          variant: 'error',
+          title: 'Ошибка при загрузке',
+          description: msg,
+        });
+      }
+      if (result.errors.length > maxErrorToasts) {
+        pushToast({
+          variant: 'error',
+          title: `И ещё ошибок: ${result.errors.length - maxErrorToasts}`,
+          description: 'Проверьте имена файлов и права доступа.',
         });
       }
     },
@@ -351,7 +413,16 @@ export const FilesView: React.FC = observer(() => {
       {canWrite ? (
         <FileDropzone
           loading={filesStore.uploading}
+          progress={filesStore.uploadProgress}
           onFilesSelected={(selected) => void handleUpload(selected)}
+          onUploadTree={(payload) => void handleUploadTree(payload)}
+          onError={(msg) =>
+            pushToast({
+              variant: 'warning',
+              title: 'Загрузка отменена',
+              description: msg,
+            })
+          }
         />
       ) : null}
 
@@ -399,7 +470,7 @@ export const FilesView: React.FC = observer(() => {
                 filesStore.searchQuery.trim()
                   ? 'Измените поисковый запрос или очистите фильтр.'
                   : canWrite
-                    ? 'Создайте папку или загрузите файлы, перетащив их в область загрузки выше.'
+                    ? 'Создайте папку или перетащите файлы и целые папки в область загрузки выше.'
                     : 'Файлы появятся здесь после загрузки ответственными сотрудниками.'
               }
               action={

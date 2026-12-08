@@ -1,6 +1,28 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 import { ApiError, apiClient } from '../api/client';
 import type { FileItem, FolderBreadcrumb, FolderItem } from '../types/api';
+import {
+  buildUploadTreeFromFileList,
+  type UploadTreePayload,
+} from '../utils/folderUpload';
+
+export interface UploadProgressState {
+  phase: 'scanning' | 'folders' | 'files';
+  completed: number;
+  total: number;
+  phaseCurrent: number;
+  phaseTotal: number;
+  currentName: string;
+}
+
+export interface UploadTreeResult {
+  filesSucceeded: number;
+  filesSkipped: number;
+  foldersCreated: number;
+  foldersReused: number;
+  skippedSystemCount: number;
+  errors: string[];
+}
 
 function normalizeList<T>(raw: unknown): T[] {
   if (Array.isArray(raw)) return raw as T[];
@@ -14,6 +36,43 @@ function normalizeList<T>(raw: unknown): T[] {
   return [];
 }
 
+function toApiFolderId(id: string): string | number {
+  if (id !== '' && Number.isFinite(Number(id))) {
+    return Number(id);
+  }
+  return id;
+}
+
+function mapRawFolder(item: Record<string, unknown>): FolderItem {
+  return {
+    id: String(item.id ?? ''),
+    name: String(item.name ?? item.display_name ?? ''),
+    parent_id:
+      item.parent_id !== null && item.parent_id !== undefined
+        ? String(item.parent_id)
+        : null,
+    created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
+    updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
+  };
+}
+
+function extractCreatedFolderId(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const candidates = [
+    obj.id,
+    (obj.data as Record<string, unknown> | undefined)?.id,
+    (obj.folder as Record<string, unknown> | undefined)?.id,
+    (obj.item as Record<string, unknown> | undefined)?.id,
+  ];
+  for (const candidate of candidates) {
+    if (candidate !== null && candidate !== undefined && String(candidate).trim() !== '') {
+      return String(candidate);
+    }
+  }
+  return null;
+}
+
 export class FilesStore {
   currentFolderId: string | null = null;
   breadcrumbs: FolderBreadcrumb[] = [{ id: null, name: 'Корневой каталог' }];
@@ -25,6 +84,7 @@ export class FilesStore {
   searchQuery = '';
   loading = false;
   uploading = false;
+  uploadProgress: UploadProgressState | null = null;
   mutating = false;
   downloadingId: string | null = null;
   error: string | null = null;
@@ -51,9 +111,14 @@ export class FilesStore {
     this.searchQuery = '';
     this.loading = false;
     this.uploading = false;
+    this.uploadProgress = null;
     this.mutating = false;
     this.downloadingId = null;
     this.error = null;
+  }
+
+  setUploadProgress(progress: UploadProgressState | null): void {
+    this.uploadProgress = progress;
   }
 
   setSearchQuery(q: string): void {
@@ -104,16 +169,7 @@ export class FilesStore {
       if (reqId !== this.directoryRequestId) return;
 
       runInAction(() => {
-        this.folders = normalizeList<Record<string, unknown>>(rawFolders).map((item) => ({
-          id: String(item.id ?? ''),
-          name: String(item.name ?? item.display_name ?? ''),
-          parent_id:
-            item.parent_id !== null && item.parent_id !== undefined
-              ? String(item.parent_id)
-              : null,
-          created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
-          updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
-        }));
+        this.folders = normalizeList<Record<string, unknown>>(rawFolders).map(mapRawFolder);
         this.files = normalizeList<Record<string, unknown>>(rawFiles).map((item) => {
           const resolvedName = String(
             item.display_name ?? item.name ?? item.filename ?? '',
@@ -303,20 +359,182 @@ export class FilesStore {
     }
   }
 
-  async uploadFiles(selectedFiles: File[]): Promise<{ succeeded: number; errors: string[] }> {
+  private async fetchChildFolders(parentId: string | null): Promise<FolderItem[]> {
+    const foldersPath = parentId
+      ? `/folders?parent_id=${encodeURIComponent(parentId)}`
+      : '/folders';
+    const rawFolders = await apiClient.request<unknown>(foldersPath, { method: 'GET' });
+    return normalizeList<Record<string, unknown>>(rawFolders).map(mapRawFolder);
+  }
+
+  private async resolveOrCreateFolder(
+    name: string,
+    parentId: string | null,
+    childrenCache: Map<string, FolderItem[]>,
+  ): Promise<{ id: string; created: boolean }> {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      throw new Error('Пустое имя папки.');
+    }
+
+    const cacheKey = parentId ?? '__ROOT__';
+    let siblings = childrenCache.get(cacheKey);
+    if (!siblings) {
+      siblings = await this.fetchChildFolders(parentId);
+      childrenCache.set(cacheKey, siblings);
+    }
+
+    const existing = siblings.find((f) => f.name.trim() === trimmed);
+    if (existing && existing.id) {
+      return { id: existing.id, created: false };
+    }
+
+    const payload: Record<string, unknown> = { name: trimmed };
+    if (parentId !== null) {
+      payload.parent_id = toApiFolderId(parentId);
+    }
+
+    try {
+      const createdRaw = await apiClient.request<unknown>('/folders', {
+        method: 'POST',
+        body: payload,
+      });
+      const createdId = extractCreatedFolderId(createdRaw);
+      if (createdId) {
+        siblings.push({ id: createdId, name: trimmed, parent_id: parentId });
+        return { id: createdId, created: true };
+      }
+
+      const refreshed = await this.fetchChildFolders(parentId);
+      childrenCache.set(cacheKey, refreshed);
+      const matched =
+        refreshed.find((f) => f.name.trim() === trimmed) ??
+        refreshed.find((f) => f.name.trim().toLowerCase() === trimmed.toLowerCase());
+      if (matched && matched.id) {
+        return { id: matched.id, created: true };
+      }
+      throw new Error('Сервер не вернул идентификатор созданной папки.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        const refreshed = await this.fetchChildFolders(parentId);
+        childrenCache.set(cacheKey, refreshed);
+        const matched =
+          refreshed.find((f) => f.name.trim() === trimmed) ??
+          refreshed.find((f) => f.name.trim().toLowerCase() === trimmed.toLowerCase());
+        if (matched && matched.id) {
+          return { id: matched.id, created: false };
+        }
+      }
+      throw err;
+    }
+  }
+
+  async uploadTree(payload: UploadTreePayload): Promise<UploadTreeResult> {
     const targetFolderId = this.currentFolderId;
+    const totalFolders = payload.folderPaths.length;
+    const totalFiles = payload.files.length;
+    const totalSteps = totalFolders + totalFiles;
+
     runInAction(() => {
       this.uploading = true;
+      this.uploadProgress =
+        totalSteps > 0
+          ? {
+              phase: totalFolders > 0 ? 'folders' : 'files',
+              completed: 0,
+              total: totalSteps,
+              phaseCurrent: 0,
+              phaseTotal: totalFolders > 0 ? totalFolders : totalFiles,
+              currentName: '',
+            }
+          : null;
     });
 
-    let succeeded = 0;
+    const folderIdMap = new Map<string, string | null>([['', targetFolderId]]);
+    const childrenCache = new Map<string, FolderItem[]>();
     const errors: string[] = [];
 
-    for (const file of selectedFiles) {
+    let completed = 0;
+    let foldersCreated = 0;
+    let foldersReused = 0;
+    let filesSucceeded = 0;
+    let filesSkipped = 0;
+
+    for (let i = 0; i < totalFolders; i += 1) {
+      const relPath = payload.folderPaths[i];
+      const segments = relPath.split('/').filter(Boolean);
+      const folderName = segments[segments.length - 1] ?? '';
+      const parentPath = segments.slice(0, -1).join('/');
+
+      runInAction(() => {
+        this.uploadProgress = {
+          phase: 'folders',
+          completed,
+          total: totalSteps,
+          phaseCurrent: i + 1,
+          phaseTotal: totalFolders,
+          currentName: folderName,
+        };
+      });
+
+      const parentId = folderIdMap.get(parentPath);
+      if (parentId === undefined) {
+        errors.push(`Папка «${relPath}»: пропущена из-за ошибки родительской папки.`);
+        completed += 1;
+        continue;
+      }
+
+      try {
+        const resolved = await this.resolveOrCreateFolder(
+          folderName,
+          parentId,
+          childrenCache,
+        );
+        folderIdMap.set(relPath, resolved.id);
+        if (resolved.created) {
+          foldersCreated += 1;
+        } else {
+          foldersReused += 1;
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'не удалось создать папку.';
+        errors.push(`Папка «${relPath}»: ${message}`);
+      }
+
+      completed += 1;
+    }
+
+    for (let i = 0; i < totalFiles; i += 1) {
+      const { file, relativeFolderPath } = payload.files[i];
+      const displayPath = relativeFolderPath
+        ? `${relativeFolderPath}/${file.name}`
+        : file.name;
+
+      runInAction(() => {
+        this.uploadProgress = {
+          phase: 'files',
+          completed,
+          total: totalSteps,
+          phaseCurrent: i + 1,
+          phaseTotal: totalFiles,
+          currentName: file.name,
+        };
+      });
+
+      const destFolderId = folderIdMap.get(relativeFolderPath);
+      if (destFolderId === undefined) {
+        errors.push(
+          `«${displayPath}»: пропущен, так как родительская папка не создана.`,
+        );
+        completed += 1;
+        continue;
+      }
+
       const formData = new FormData();
       formData.append('upload', file);
-      if (targetFolderId !== null) {
-        formData.append('folder_id', targetFolderId);
+      if (destFolderId !== null) {
+        formData.append('folder_id', destFolderId);
       }
 
       try {
@@ -325,30 +543,69 @@ export class FilesStore {
           body: formData,
           isMultipart: true,
         });
-        succeeded += 1;
+        filesSucceeded += 1;
       } catch (err) {
         if (err instanceof ApiError) {
           if (err.status === 409) {
-            errors.push(`«${file.name}»: файл с таким именем уже существует в папке.`);
+            filesSkipped += 1;
+            completed += 1;
             continue;
           }
           if (err.status === 422) {
-            errors.push(`«${file.name}»: некорректное имя файла.`);
+            errors.push(`«${displayPath}»: некорректное имя файла.`);
+            completed += 1;
             continue;
           }
         }
-        errors.push(`«${file.name}»: ${err instanceof Error ? err.message : 'ошибка загрузки.'}`);
+        errors.push(
+          `«${displayPath}»: ${err instanceof Error ? err.message : 'ошибка загрузки.'}`,
+        );
       }
+
+      completed += 1;
+    }
+
+    if (totalSteps > 0) {
+      runInAction(() => {
+        this.uploadProgress = {
+          phase: totalFiles > 0 ? 'files' : 'folders',
+          completed: totalSteps,
+          total: totalSteps,
+          phaseCurrent: totalFiles > 0 ? totalFiles : totalFolders,
+          phaseTotal: totalFiles > 0 ? totalFiles : totalFolders,
+          currentName: '',
+        };
+      });
     }
 
     if (this.currentFolderId === targetFolderId) {
       await this.loadDirectory(targetFolderId);
     }
+
     runInAction(() => {
       this.uploading = false;
+      this.uploadProgress = null;
     });
 
-    return { succeeded, errors };
+    return {
+      filesSucceeded,
+      filesSkipped,
+      foldersCreated,
+      foldersReused,
+      skippedSystemCount: payload.skippedSystemCount,
+      errors,
+    };
+  }
+
+  async uploadFiles(selectedFiles: File[]): Promise<{ succeeded: number; errors: string[] }> {
+    const payload = buildUploadTreeFromFileList(selectedFiles, {
+      filterSystemJunk: false,
+    });
+    const result = await this.uploadTree(payload);
+    return {
+      succeeded: result.filesSucceeded,
+      errors: result.errors,
+    };
   }
 
   async updateFile(

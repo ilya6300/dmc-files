@@ -13,7 +13,7 @@ export const BrandLogo: React.FC<{
 }> = ({ compact = false, onDark = false, subtitle }) => {
   if (compact) {
     return (
-      <div className="inline-flex items-center justify-center w-10 h-10 rounded-[8px] p-1 shrink-0 shadow-xs">
+      <div className="inline-flex items-center justify-center w-10 h-10 p-1 shrink-0">
         <img
           src={DMC_LOGO_SRC}
           alt="DMC"
@@ -24,12 +24,8 @@ export const BrandLogo: React.FC<{
   }
 
   return (
-    <div className="inline-flex flex-col items-end gap-1 whitespace-nowrap shrink-0 min-w-0">
-      <div
-        className={`inline-flex items-center justify-center rounded-[6px] shrink-0 overflow-hidden ${
-          onDark ? 'bg-white pl-1.5 pr-0.5 py-1 shadow-xs' : ''
-        }`}
-      >
+    <div className="inline-flex flex-col items-start gap-1 whitespace-nowrap shrink-0 min-w-0">
+      <div className="inline-flex items-center justify-start shrink-0">
         <img
           src={DMC_LOGO_SRC}
           alt="DMC"
@@ -40,7 +36,7 @@ export const BrandLogo: React.FC<{
       </div>
       {subtitle ? (
         <span
-          className={`text-[11px] font-medium leading-none text-right truncate ${
+          className={`text-[11px] font-medium leading-none text-left truncate ${
             onDark ? 'text-[#cbd5e1]' : 'text-[var(--dmc-color-text-secondary)]'
           }`}
         >
@@ -161,7 +157,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       >
         <div
           className={`flex items-center min-h-[40px] mb-6 ${
-            collapsed ? 'justify-center' : 'px-2'
+            collapsed ? 'justify-center' : 'px-2.5'
           }`}
         >
           <BrandLogo
