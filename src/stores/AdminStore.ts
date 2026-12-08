@@ -72,11 +72,30 @@ export class AdminStore {
   usersEndpointAvailable = true;
   error: string | null = null;
 
+  private activityAbortController: AbortController | null = null;
+  private usersAbortController: AbortController | null = null;
+  private activityRequestId = 0;
+  private usersRequestId = 0;
+
   constructor() {
-    makeAutoObservable(this);
+    makeAutoObservable<
+      AdminStore,
+      'activityAbortController' | 'usersAbortController' | 'activityRequestId' | 'usersRequestId'
+    >(this, {
+      activityAbortController: false,
+      usersAbortController: false,
+      activityRequestId: false,
+      usersRequestId: false,
+    });
   }
 
   reset(): void {
+    this.activityAbortController?.abort();
+    this.usersAbortController?.abort();
+    this.activityAbortController = null;
+    this.usersAbortController = null;
+    this.activityRequestId += 1;
+    this.usersRequestId += 1;
     this.users = [];
     this.activityLogs = [];
     this.filters = { user_id: '', action: '', from: '', to: '' };
@@ -100,18 +119,29 @@ export class AdminStore {
   }
 
   async loadUsers(): Promise<void> {
+    this.usersAbortController?.abort();
+    const controller = new AbortController();
+    this.usersAbortController = controller;
+    const reqId = ++this.usersRequestId;
+
     runInAction(() => {
       this.loadingUsers = true;
     });
 
     try {
-      const raw = await apiClient.request<unknown>('/users', { method: 'GET' });
+      const raw = await apiClient.request<unknown>('/users', {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      if (reqId !== this.usersRequestId) return;
       runInAction(() => {
         this.users = normalizeUsers(raw);
         this.usersEndpointAvailable = true;
         this.loadingUsers = false;
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== this.usersRequestId) return;
       runInAction(() => {
         this.usersEndpointAvailable = false;
         this.loadingUsers = false;
@@ -134,6 +164,11 @@ export class AdminStore {
   }
 
   async loadActivity(): Promise<void> {
+    this.activityAbortController?.abort();
+    const controller = new AbortController();
+    this.activityAbortController = controller;
+    const reqId = ++this.activityRequestId;
+
     runInAction(() => {
       this.loadingActivity = true;
       this.error = null;
@@ -149,12 +184,18 @@ export class AdminStore {
     const path = qs ? `/activity?${qs}` : '/activity';
 
     try {
-      const raw = await apiClient.request<unknown>(path, { method: 'GET' });
+      const raw = await apiClient.request<unknown>(path, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      if (reqId !== this.activityRequestId) return;
       runInAction(() => {
         this.activityLogs = normalizeActivity(raw);
         this.loadingActivity = false;
       });
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== this.activityRequestId) return;
       runInAction(() => {
         this.loadingActivity = false;
         this.error = err instanceof Error ? err.message : 'Не удалось загрузить журнал действий.';

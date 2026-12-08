@@ -37,11 +37,30 @@ export class NewsStore {
   saving = false;
   error: string | null = null;
 
+  private listAbortController: AbortController | null = null;
+  private detailAbortController: AbortController | null = null;
+  private listRequestId = 0;
+  private detailRequestId = 0;
+
   constructor() {
-    makeAutoObservable(this);
+    makeAutoObservable<
+      NewsStore,
+      'listAbortController' | 'detailAbortController' | 'listRequestId' | 'detailRequestId'
+    >(this, {
+      listAbortController: false,
+      detailAbortController: false,
+      listRequestId: false,
+      detailRequestId: false,
+    });
   }
 
   reset(): void {
+    this.listAbortController?.abort();
+    this.detailAbortController?.abort();
+    this.listAbortController = null;
+    this.detailAbortController = null;
+    this.listRequestId += 1;
+    this.detailRequestId += 1;
     this.items = [];
     this.selectedArticle = null;
     this.searchQuery = '';
@@ -69,18 +88,29 @@ export class NewsStore {
   }
 
   async loadNews(): Promise<void> {
+    this.listAbortController?.abort();
+    const controller = new AbortController();
+    this.listAbortController = controller;
+    const reqId = ++this.listRequestId;
+
     runInAction(() => {
       this.loading = true;
       this.error = null;
     });
 
     try {
-      const raw = await apiClient.request<unknown>('/news', { method: 'GET' });
+      const raw = await apiClient.request<unknown>('/news', {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      if (reqId !== this.listRequestId) return;
       runInAction(() => {
         this.items = normalizeNewsList(raw);
         this.loading = false;
       });
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== this.listRequestId) return;
       runInAction(() => {
         this.loading = false;
         this.error = err instanceof Error ? err.message : 'Не удалось загрузить новости.';
@@ -89,6 +119,11 @@ export class NewsStore {
   }
 
   async openArticle(id: string): Promise<void> {
+    this.detailAbortController?.abort();
+    const controller = new AbortController();
+    this.detailAbortController = controller;
+    const reqId = ++this.detailRequestId;
+
     runInAction(() => {
       this.loadingDetail = true;
       this.error = null;
@@ -97,13 +132,16 @@ export class NewsStore {
     try {
       const raw = await apiClient.request<Record<string, unknown>>(
         `/news/${encodeURIComponent(id)}`,
-        { method: 'GET' },
+        { method: 'GET', signal: controller.signal },
       );
+      if (reqId !== this.detailRequestId) return;
       runInAction(() => {
         this.selectedArticle = normalizeNewsItem(raw);
         this.loadingDetail = false;
       });
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== this.detailRequestId) return;
       runInAction(() => {
         this.loadingDetail = false;
         this.error = err instanceof Error ? err.message : 'Не удалось загрузить новость.';

@@ -25,9 +25,6 @@ export const NewsView: React.FC = observer(() => {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<NewsItem | null>(null);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     void newsStore.loadNews();
@@ -35,31 +32,21 @@ export const NewsView: React.FC = observer(() => {
 
   const openCreateModal = () => {
     setEditingArticle(null);
-    setTitle('');
-    setBody('');
-    setFormError(null);
     setEditorOpen(true);
   };
 
   const openEditModal = (article: NewsItem) => {
     setEditingArticle(article);
-    setTitle(article.title);
-    setBody(article.body);
-    setFormError(null);
     setEditorOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
+  const handleSave = async (payload: { title: string; body: string }): Promise<string | null> => {
     const err = editingArticle
-      ? await newsStore.updateArticle(editingArticle.id, { title, body })
-      : await newsStore.createArticle({ title, body });
+      ? await newsStore.updateArticle(editingArticle.id, payload)
+      : await newsStore.createArticle(payload);
 
     if (err) {
-      setFormError(err);
-      return;
+      return err;
     }
 
     setEditorOpen(false);
@@ -67,6 +54,7 @@ export const NewsView: React.FC = observer(() => {
       variant: 'success',
       title: editingArticle ? 'Новость обновлена' : 'Новость опубликована',
     });
+    return null;
   };
 
   // Article Detail View
@@ -116,13 +104,8 @@ export const NewsView: React.FC = observer(() => {
 
         <NewsEditorModal
           open={editorOpen}
-          editing={Boolean(editingArticle)}
-          title={title}
-          body={body}
-          error={formError}
+          article={editingArticle}
           saving={newsStore.saving}
-          onChangeTitle={setTitle}
-          onChangeBody={setBody}
           onClose={() => setEditorOpen(false)}
           onSubmit={handleSave}
         />
@@ -266,13 +249,8 @@ export const NewsView: React.FC = observer(() => {
 
       <NewsEditorModal
         open={editorOpen}
-        editing={Boolean(editingArticle)}
-        title={title}
-        body={body}
-        error={formError}
+        article={editingArticle}
         saving={newsStore.saving}
-        onChangeTitle={setTitle}
-        onChangeBody={setBody}
         onClose={() => setEditorOpen(false)}
         onSubmit={handleSave}
       />
@@ -282,61 +260,74 @@ export const NewsView: React.FC = observer(() => {
 
 interface NewsEditorModalProps {
   open: boolean;
-  editing: boolean;
-  title: string;
-  body: string;
-  error: string | null;
+  article: NewsItem | null;
   saving: boolean;
-  onChangeTitle: (v: string) => void;
-  onChangeBody: (v: string) => void;
   onClose: () => void;
-  onSubmit: (e: React.FormEvent) => void;
+  onSubmit: (payload: { title: string; body: string }) => Promise<string | null>;
 }
 
 const NewsEditorModal: React.FC<NewsEditorModalProps> = ({
   open,
-  editing,
-  title,
-  body,
-  error,
+  article,
   saving,
-  onChangeTitle,
-  onChangeBody,
   onClose,
   onSubmit,
-}) => (
-  <Modal
-    open={open}
-    onClose={onClose}
-    title={editing ? 'Редактирование новости' : 'Новая публикация'}
-    size="lg"
-    footer={
-      <>
-        <Button variant="secondary" onClick={onClose} disabled={saving}>
-          Отмена
-        </Button>
-        <Button type="submit" form="news-editor-form" variant="primary" loading={saving}>
-          {editing ? 'Сохранить изменения' : 'Опубликовать'}
-        </Button>
-      </>
+}) => {
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTitle(article?.title ?? '');
+      setBody(article?.body ?? '');
+      setError(null);
     }
-  >
-    <form id="news-editor-form" onSubmit={onSubmit} className="space-y-4">
-      {error ? <Alert variant="error" message={error} /> : null}
-      <Input
-        label="Заголовок"
-        placeholder="Введите заголовок новости"
-        value={title}
-        onChange={(e) => onChangeTitle(e.target.value)}
-        autoFocus
-      />
-      <Textarea
-        label="Текст новости"
-        placeholder="Содержимое публикации…"
-        rows={8}
-        value={body}
-        onChange={(e) => onChangeBody(e.target.value)}
-      />
-    </form>
-  </Modal>
-);
+  }, [open, article]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const err = await onSubmit({ title, body });
+    if (err) setError(err);
+  };
+
+  const editing = Boolean(article);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editing ? 'Редактирование новости' : 'Новая публикация'}
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
+            Отмена
+          </Button>
+          <Button type="submit" form="news-editor-form" variant="primary" loading={saving}>
+            {editing ? 'Сохранить изменения' : 'Опубликовать'}
+          </Button>
+        </>
+      }
+    >
+      <form id="news-editor-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {error ? <Alert variant="error" message={error} /> : null}
+        <Input
+          label="Заголовок"
+          placeholder="Введите заголовок новости"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          autoFocus
+        />
+        <Textarea
+          label="Текст новости"
+          placeholder="Содержимое публикации…"
+          rows={8}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+        />
+      </form>
+    </Modal>
+  );
+};

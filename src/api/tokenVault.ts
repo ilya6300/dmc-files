@@ -30,52 +30,60 @@ class RefreshTokenVault {
 
   async save(token: string): Promise<void> {
     this.fallbackToken = token;
+    let db: IDBDatabase | null = null;
     try {
-      const db = await this.openDb();
+      db = await this.openDb();
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const tx = db!.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
         store.put(token, TOKEN_KEY);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error ?? new Error('Vault write error'));
       });
-      db.close();
     } catch {
       // Fallback already holds token in isolated module scope
+    } finally {
+      db?.close();
     }
   }
 
   async get(): Promise<string | null> {
+    let db: IDBDatabase | null = null;
     try {
-      const db = await this.openDb();
+      db = await this.openDb();
       const result = await new Promise<string | null>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
+        const tx = db!.transaction(STORE_NAME, 'readonly');
         const store = tx.objectStore(STORE_NAME);
         const req = store.get(TOKEN_KEY);
         req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
         req.onerror = () => reject(req.error ?? new Error('Vault read error'));
       });
-      db.close();
-      return result ?? this.fallbackToken;
+      // Sync in-memory fallback with authoritative IndexedDB state (including cross-tab clears)
+      this.fallbackToken = result;
+      return result;
     } catch {
       return this.fallbackToken;
+    } finally {
+      db?.close();
     }
   }
 
   async clear(): Promise<void> {
     this.fallbackToken = null;
+    let db: IDBDatabase | null = null;
     try {
-      const db = await this.openDb();
+      db = await this.openDb();
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const tx = db!.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
         store.delete(TOKEN_KEY);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error ?? new Error('Vault clear error'));
       });
-      db.close();
     } catch {
       // Ignore if IndexedDB unavailable
+    } finally {
+      db?.close();
     }
   }
 }

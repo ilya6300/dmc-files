@@ -29,11 +29,20 @@ export class FilesStore {
   downloadingId: string | null = null;
   error: string | null = null;
 
+  private directoryAbortController: AbortController | null = null;
+  private directoryRequestId = 0;
+
   constructor() {
-    makeAutoObservable(this);
+    makeAutoObservable<FilesStore, 'directoryAbortController' | 'directoryRequestId'>(this, {
+      directoryAbortController: false,
+      directoryRequestId: false,
+    });
   }
 
   reset(): void {
+    this.directoryAbortController?.abort();
+    this.directoryAbortController = null;
+    this.directoryRequestId += 1;
     this.currentFolderId = null;
     this.breadcrumbs = [{ id: null, name: 'Корневой каталог' }];
     this.folders = [];
@@ -68,6 +77,11 @@ export class FilesStore {
   }
 
   async loadDirectory(folderId: string | null = this.currentFolderId): Promise<void> {
+    this.directoryAbortController?.abort();
+    const controller = new AbortController();
+    this.directoryAbortController = controller;
+    const reqId = ++this.directoryRequestId;
+
     runInAction(() => {
       this.loading = true;
       this.error = null;
@@ -83,9 +97,11 @@ export class FilesStore {
 
     try {
       const [rawFolders, rawFiles] = await Promise.all([
-        apiClient.request<unknown>(foldersPath, { method: 'GET' }),
-        apiClient.request<unknown>(filesPath, { method: 'GET' }),
+        apiClient.request<unknown>(foldersPath, { method: 'GET', signal: controller.signal }),
+        apiClient.request<unknown>(filesPath, { method: 'GET', signal: controller.signal }),
       ]);
+
+      if (reqId !== this.directoryRequestId) return;
 
       runInAction(() => {
         this.folders = normalizeList<FolderItem>(rawFolders).map((item) => ({
@@ -101,6 +117,8 @@ export class FilesStore {
         this.loading = false;
       });
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== this.directoryRequestId) return;
       runInAction(() => {
         this.loading = false;
         this.error = err instanceof Error ? err.message : 'Не удалось загрузить содержимое каталога.';
@@ -128,6 +146,13 @@ export class FilesStore {
   }
 
   async loadMoveTargets(): Promise<void> {
+    if (this.currentFolderId === null && this.folders.length > 0) {
+      runInAction(() => {
+        this.availableMoveFolders = [...this.folders];
+      });
+      return;
+    }
+
     try {
       const rootRaw = await apiClient.request<unknown>('/folders', { method: 'GET' });
       const rootFolders = normalizeList<FolderItem>(rootRaw).map((item) => ({
@@ -235,6 +260,7 @@ export class FilesStore {
   }
 
   async uploadFiles(selectedFiles: File[]): Promise<{ succeeded: number; errors: string[] }> {
+    const targetFolderId = this.currentFolderId;
     runInAction(() => {
       this.uploading = true;
     });
@@ -245,8 +271,8 @@ export class FilesStore {
     for (const file of selectedFiles) {
       const formData = new FormData();
       formData.append('upload', file);
-      if (this.currentFolderId !== null) {
-        formData.append('folder_id', this.currentFolderId);
+      if (targetFolderId !== null) {
+        formData.append('folder_id', targetFolderId);
       }
 
       try {
@@ -271,7 +297,9 @@ export class FilesStore {
       }
     }
 
-    await this.loadDirectory(this.currentFolderId);
+    if (this.currentFolderId === targetFolderId) {
+      await this.loadDirectory(targetFolderId);
+    }
     runInAction(() => {
       this.uploading = false;
     });
@@ -349,14 +377,16 @@ export class FilesStore {
         },
       );
 
+      const safeFilename =
+        file.name.replace(/[/\\\x00-\x1f\x7f]/g, '_').trim() || 'download';
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
-      anchor.download = file.name;
+      anchor.download = safeFilename;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Не удалось скачать файл.';

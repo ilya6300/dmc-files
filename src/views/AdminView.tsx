@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import { Activity, RefreshCw, Shield, SlidersHorizontal, Users } from 'lucide-react';
 import {
@@ -25,153 +25,124 @@ export const AdminView: React.FC = observer(() => {
   const { pushToast } = useToast();
 
   const [tab, setTab] = useState<'activity' | 'permissions'>('activity');
-
-  // Permission modal state
   const [permModalOpen, setPermModalOpen] = useState(false);
-  const [targetUserId, setTargetUserId] = useState('');
-  const [targetUserLabel, setTargetUserLabel] = useState<string | undefined>(undefined);
-  const [permFilesUpload, setPermFilesUpload] = useState(false);
-  const [permNewsPublish, setPermNewsPublish] = useState(false);
-  const [permUsersManage, setPermUsersManage] = useState(false);
-  const [permError, setPermError] = useState<string | null>(null);
+  const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
 
   useEffect(() => {
     void adminStore.loadAll();
   }, [adminStore]);
 
-  const openPermissionEditor = (user?: UserRecord) => {
-    setPermError(null);
-    setTargetUserId(user?.id ?? '');
-    setTargetUserLabel(user?.name);
-    setPermFilesUpload(Boolean(user?.permissions?.perm_files_upload));
-    setPermNewsPublish(Boolean(user?.permissions?.perm_news_publish));
-    setPermUsersManage(Boolean(user?.permissions?.perm_users_manage));
+  const openPermissionEditor = useCallback((user?: UserRecord) => {
+    setEditingUser(user ?? null);
     setPermModalOpen(true);
-  };
+  }, []);
 
-  const handleSavePermissions = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPermError(null);
-    const perms: UserPermissions = {
-      perm_files_upload: permFilesUpload,
-      perm_news_publish: permNewsPublish,
-      perm_users_manage: permUsersManage,
-    };
-
-    const err = await adminStore.updateUserPermissions(targetUserId, perms);
-    if (err) {
-      setPermError(err);
-      return;
-    }
-
-    setPermModalOpen(false);
-    pushToast({
-      variant: 'success',
-      title: 'Права доступа обновлены',
-      description: `Пользователь #${targetUserId.trim()}`,
-    });
-  };
-
-  const activityColumns: TableColumn<ActivityRecord>[] = [
-    {
-      key: 'created_at',
-      header: 'Дата и время',
-      width: '170px',
-      render: (row) => (
-        <span className="font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-          {formatDateTime(row.created_at)}
-        </span>
-      ),
-    },
-    {
-      key: 'user',
-      header: 'Пользователь',
-      width: '200px',
-      render: (row) => (
-        <div className="min-w-0">
-          <div className="text-sm font-medium text-slate-900 truncate">
-            {row.user_name ?? `ID ${row.user_id}`}
-          </div>
-          {row.user_name ? (
-            <div className="font-mono text-xs text-slate-500 tabular-nums">ID {row.user_id}</div>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      key: 'action',
-      header: 'Действие',
-      width: '200px',
-      render: (row) => (
-        <span className="font-mono text-xs font-medium text-slate-800">{row.action}</span>
-      ),
-    },
-    {
-      key: 'details',
-      header: 'Объект / детали',
-      render: (row) => (
-        <span className="text-xs text-slate-600 break-words">
-          {[row.target, row.details].filter(Boolean).join(' · ') || '—'}
-        </span>
-      ),
-    },
-  ];
-
-  const userColumns: TableColumn<UserRecord>[] = [
-    {
-      key: 'id',
-      header: 'ID',
-      width: '110px',
-      render: (row) => (
-        <span className="font-mono text-xs text-slate-600 tabular-nums">{row.id}</span>
-      ),
-    },
-    {
-      key: 'name',
-      header: 'Сотрудник',
-      render: (row) => (
-        <div className="min-w-0">
-          <div className="text-sm font-medium text-slate-900 truncate">
-            {row.name ?? `Пользователь #${row.id}`}
-          </div>
-          {row.email ? (
-            <div className="text-xs text-slate-500 truncate">{row.email}</div>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      key: 'perms',
-      header: 'Выданные права',
-      render: (row) => {
-        const active: string[] = [];
-        if (row.permissions?.perm_files_upload) active.push('Файлы');
-        if (row.permissions?.perm_news_publish) active.push('Новости');
-        if (row.permissions?.perm_users_manage) active.push('Администрирование');
-        return (
-          <span className="text-xs text-slate-600">
-            {active.length > 0 ? active.join(' · ') : 'Только чтение'}
+  const activityColumns: TableColumn<ActivityRecord>[] = useMemo(
+    () => [
+      {
+        key: 'created_at',
+        header: 'Дата и время',
+        width: '170px',
+        render: (row) => (
+          <span className="font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+            {formatDateTime(row.created_at)}
           </span>
-        );
+        ),
       },
-    },
-    {
-      key: 'actions',
-      header: '',
-      align: 'right',
-      width: '150px',
-      render: (row) => (
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}
-          onClick={() => openPermissionEditor(row)}
-        >
-          Права
-        </Button>
-      ),
-    },
-  ];
+      {
+        key: 'user',
+        header: 'Пользователь',
+        width: '200px',
+        render: (row) => (
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-slate-900 truncate">
+              {row.user_name ?? `ID ${row.user_id}`}
+            </div>
+            {row.user_name ? (
+              <div className="font-mono text-xs text-slate-500 tabular-nums">ID {row.user_id}</div>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        key: 'action',
+        header: 'Действие',
+        width: '200px',
+        render: (row) => (
+          <span className="font-mono text-xs font-medium text-slate-800">{row.action}</span>
+        ),
+      },
+      {
+        key: 'details',
+        header: 'Объект / детали',
+        render: (row) => (
+          <span className="text-xs text-slate-600 break-words">
+            {[row.target, row.details].filter(Boolean).join(' · ') || '—'}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const userColumns: TableColumn<UserRecord>[] = useMemo(
+    () => [
+      {
+        key: 'id',
+        header: 'ID',
+        width: '110px',
+        render: (row) => (
+          <span className="font-mono text-xs text-slate-600 tabular-nums">{row.id}</span>
+        ),
+      },
+      {
+        key: 'name',
+        header: 'Сотрудник',
+        render: (row) => (
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-slate-900 truncate">
+              {row.name ?? `Пользователь #${row.id}`}
+            </div>
+            {row.email ? (
+              <div className="text-xs text-slate-500 truncate">{row.email}</div>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        key: 'perms',
+        header: 'Выданные права',
+        render: (row) => {
+          const active: string[] = [];
+          if (row.permissions?.perm_files_upload) active.push('Файлы');
+          if (row.permissions?.perm_news_publish) active.push('Новости');
+          if (row.permissions?.perm_users_manage) active.push('Администрирование');
+          return (
+            <span className="text-xs text-slate-600">
+              {active.length > 0 ? active.join(' · ') : 'Только чтение'}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'actions',
+        header: '',
+        align: 'right',
+        width: '150px',
+        render: (row) => (
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+            onClick={() => openPermissionEditor(row)}
+          >
+            Права
+          </Button>
+        ),
+      },
+    ],
+    [openPermissionEditor],
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -337,75 +308,118 @@ export const AdminView: React.FC = observer(() => {
         </Surface>
       )}
 
-      <Modal
+      <PermissionEditorModal
         open={permModalOpen}
+        user={editingUser}
+        saving={adminStore.savingPermissions}
         onClose={() => setPermModalOpen(false)}
-        title="Настройка прав пользователя"
-        description={
-          targetUserLabel
-            ? `${targetUserLabel} (ID ${targetUserId})`
-            : 'Укажите идентификатор пользователя и выберите разрешённые действия.'
-        }
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setPermModalOpen(false)}
-              disabled={adminStore.savingPermissions}
-            >
-              Отмена
-            </Button>
-            <Button
-              type="submit"
-              form="permissions-form"
-              variant="primary"
-              loading={adminStore.savingPermissions}
-            >
-              Сохранить права
-            </Button>
-          </>
-        }
-      >
-        <form
-          id="permissions-form"
-          onSubmit={(e) => void handleSavePermissions(e)}
-          className="space-y-5"
-        >
-          {permError ? <Alert variant="error" message={permError} /> : null}
-
-          <Input
-            label="ID пользователя"
-            placeholder="Например, 15"
-            value={targetUserId}
-            onChange={(e) => setTargetUserId(e.target.value)}
-            disabled={Boolean(targetUserLabel)}
-          />
-
-          <Divider />
-
-          <div className="space-y-4">
-            <Checkbox
-              checked={permFilesUpload}
-              onChange={setPermFilesUpload}
-              label="Работа с файлами и папками"
-              description="perm_files_upload — создание/переименование/удаление папок, загрузка и удаление файлов."
-            />
-            <Checkbox
-              checked={permNewsPublish}
-              onChange={setPermNewsPublish}
-              label="Публикация новостей"
-              description="perm_news_publish — создание и редактирование корпоративных новостей."
-            />
-            <Checkbox
-              checked={permUsersManage}
-              onChange={setPermUsersManage}
-              label="Администрирование"
-              description="perm_users_manage — управление правами других пользователей и просмотр журнала действий."
-            />
-          </div>
-        </form>
-      </Modal>
+        onSubmit={async (userId, perms) => {
+          const err = await adminStore.updateUserPermissions(userId, perms);
+          if (!err) {
+            setPermModalOpen(false);
+            pushToast({
+              variant: 'success',
+              title: 'Права доступа обновлены',
+              description: `Пользователь #${userId.trim()}`,
+            });
+          }
+          return err;
+        }}
+      />
     </div>
   );
 });
+
+const PermissionEditorModal: React.FC<{
+  open: boolean;
+  user: UserRecord | null;
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: (userId: string, perms: UserPermissions) => Promise<string | null>;
+}> = ({ open, user, saving, onClose, onSubmit }) => {
+  const [targetUserId, setTargetUserId] = useState('');
+  const [permFilesUpload, setPermFilesUpload] = useState(false);
+  const [permNewsPublish, setPermNewsPublish] = useState(false);
+  const [permUsersManage, setPermUsersManage] = useState(false);
+  const [permError, setPermError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setPermError(null);
+      setTargetUserId(user?.id ?? '');
+      setPermFilesUpload(Boolean(user?.permissions?.perm_files_upload));
+      setPermNewsPublish(Boolean(user?.permissions?.perm_news_publish));
+      setPermUsersManage(Boolean(user?.permissions?.perm_users_manage));
+    }
+  }, [open, user]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPermError(null);
+    const err = await onSubmit(targetUserId, {
+      perm_files_upload: permFilesUpload,
+      perm_news_publish: permNewsPublish,
+      perm_users_manage: permUsersManage,
+    });
+    if (err) setPermError(err);
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Настройка прав пользователя"
+      description={
+        user?.name
+          ? `${user.name} (ID ${targetUserId})`
+          : 'Укажите идентификатор пользователя и выберите разрешённые действия.'
+      }
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
+            Отмена
+          </Button>
+          <Button type="submit" form="permissions-form" variant="primary" loading={saving}>
+            Сохранить права
+          </Button>
+        </>
+      }
+    >
+      <form id="permissions-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+        {permError ? <Alert variant="error" message={permError} /> : null}
+
+        <Input
+          label="ID пользователя"
+          placeholder="Например, 15"
+          value={targetUserId}
+          onChange={(e) => setTargetUserId(e.target.value)}
+          disabled={Boolean(user?.name)}
+        />
+
+        <Divider />
+
+        <div className="space-y-4">
+          <Checkbox
+            checked={permFilesUpload}
+            onChange={setPermFilesUpload}
+            label="Работа с файлами и папками"
+            description="perm_files_upload — создание/переименование/удаление папок, загрузка и удаление файлов."
+          />
+          <Checkbox
+            checked={permNewsPublish}
+            onChange={setPermNewsPublish}
+            label="Публикация новостей"
+            description="perm_news_publish — создание и редактирование корпоративных новостей."
+          />
+          <Checkbox
+            checked={permUsersManage}
+            onChange={setPermUsersManage}
+            label="Администрирование"
+            description="perm_users_manage — управление правами других пользователей и просмотр журнала действий."
+          />
+        </div>
+      </form>
+    </Modal>
+  );
+};

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { MoreHorizontal, X } from 'lucide-react';
 import { Button } from './Button';
 
@@ -21,6 +21,8 @@ export const Modal: React.FC<ModalProps> = ({
   footer,
   size = 'md',
 }) => {
+  const titleId = useId();
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -46,14 +48,14 @@ export const Modal: React.FC<ModalProps> = ({
       }}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="dmc-modal-title"
+      aria-labelledby={titleId}
     >
       <div
         className={`w-full ${widthClass} rounded-lg border border-slate-200 bg-white shadow-xl flex flex-col max-h-[90vh]`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
           <div className="min-w-0">
-            <h2 id="dmc-modal-title" className="text-base font-semibold text-slate-900">
+            <h2 id={titleId} className="text-base font-semibold text-slate-900">
               {title}
             </h2>
             {description ? (

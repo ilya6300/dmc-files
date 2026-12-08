@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import {
   Download,
@@ -29,7 +29,7 @@ import {
   Table,
   useToast,
 } from '@dmc-ui';
-import type { DropdownMenuItem, TableColumn } from '@dmc-ui';
+import type { DropdownMenuItem, SelectOption, TableColumn } from '@dmc-ui';
 import { useStores } from '../stores/RootStore';
 import type { FileItem, FolderItem } from '../types/api';
 import { formatBytes, formatDateTime } from '../utils/format';
@@ -43,20 +43,9 @@ export const FilesView: React.FC = observer(() => {
   const { pushToast } = useToast();
   const canWrite = authStore.canUploadFiles;
 
-  // Create folder dialog
   const [createOpen, setCreateOpen] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [modalError, setModalError] = useState<string | null>(null);
-
-  // Rename dialog
   const [renameTarget, setRenameTarget] = useState<DirectoryRow | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-
-  // Move dialog
   const [moveTarget, setMoveTarget] = useState<DirectoryRow | null>(null);
-  const [moveParentId, setMoveParentId] = useState<string>('');
-
-  // Delete dialog
   const [deleteTarget, setDeleteTarget] = useState<DirectoryRow | null>(null);
 
   useEffect(() => {
@@ -77,90 +66,35 @@ export const FilesView: React.FC = observer(() => {
     return [...folderRows, ...fileRows];
   }, [filesStore.filteredFolders, filesStore.filteredFiles]);
 
-  const handleUpload = async (selectedFiles: File[]) => {
-    const { succeeded, errors } = await filesStore.uploadFiles(selectedFiles);
-    if (succeeded > 0) {
-      pushToast({
-        variant: 'success',
-        title: `Загружено файлов: ${succeeded}`,
-      });
-    }
-    for (const msg of errors) {
-      pushToast({
-        variant: 'error',
-        title: 'Ошибка загрузки файла',
-        description: msg,
-      });
-    }
-  };
+  const handleUpload = useCallback(
+    async (selectedFiles: File[]) => {
+      const { succeeded, errors } = await filesStore.uploadFiles(selectedFiles);
+      if (succeeded > 0) {
+        pushToast({
+          variant: 'success',
+          title: `Загружено файлов: ${succeeded}`,
+        });
+      }
+      for (const msg of errors) {
+        pushToast({
+          variant: 'error',
+          title: 'Ошибка загрузки файла',
+          description: msg,
+        });
+      }
+    },
+    [filesStore, pushToast],
+  );
 
-  const handleCreateFolder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setModalError(null);
-    const err = await filesStore.createFolder(newFolderName);
-    if (err) {
-      setModalError(err);
-      return;
-    }
-    setCreateOpen(false);
-    setNewFolderName('');
-    pushToast({ variant: 'success', title: 'Папка создана' });
-  };
+  const openMoveDialog = useCallback(
+    (row: DirectoryRow) => {
+      setMoveTarget(row);
+      void filesStore.loadMoveTargets();
+    },
+    [filesStore],
+  );
 
-  const handleRenameSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!renameTarget) return;
-    setModalError(null);
-    const trimmed = renameValue.trim();
-    if (!trimmed) {
-      setModalError('Введите новое название.');
-      return;
-    }
-
-    const err =
-      renameTarget.kind === 'folder'
-        ? await filesStore.updateFolder(renameTarget.item.id, { name: trimmed })
-        : await filesStore.updateFile(renameTarget.item.id, { name: trimmed });
-
-    if (err) {
-      setModalError(err);
-      return;
-    }
-
-    setRenameTarget(null);
-    pushToast({ variant: 'success', title: 'Название обновлено' });
-  };
-
-  const openMoveDialog = (row: DirectoryRow) => {
-    setModalError(null);
-    setMoveTarget(row);
-    const currentParent =
-      row.kind === 'folder' ? row.item.parent_id : row.item.folder_id;
-    setMoveParentId(currentParent ?? '');
-    void filesStore.loadMoveTargets();
-  };
-
-  const handleMoveSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!moveTarget) return;
-    setModalError(null);
-    const destination = moveParentId === '' ? null : moveParentId;
-
-    const err =
-      moveTarget.kind === 'folder'
-        ? await filesStore.updateFolder(moveTarget.item.id, { parent_id: destination })
-        : await filesStore.updateFile(moveTarget.item.id, { folder_id: destination });
-
-    if (err) {
-      setModalError(err);
-      return;
-    }
-
-    setMoveTarget(null);
-    pushToast({ variant: 'success', title: 'Объект перемещён' });
-  };
-
-  const handleDeleteConfirm = async () => {
+  const handleDeleteConfirm = useCallback(async () => {
     if (!deleteTarget) return;
     const err =
       deleteTarget.kind === 'folder'
@@ -182,20 +116,23 @@ export const FilesView: React.FC = observer(() => {
       variant: 'success',
       title: deleteTarget.kind === 'folder' ? 'Папка удалена' : 'Файл удалён',
     });
-  };
+  }, [deleteTarget, filesStore, pushToast]);
 
-  const handleDownload = async (file: FileItem) => {
-    const err = await filesStore.downloadFile(file);
-    if (err) {
-      pushToast({
-        variant: 'error',
-        title: 'Ошибка скачивания',
-        description: err,
-      });
-    }
-  };
+  const handleDownload = useCallback(
+    async (file: FileItem) => {
+      const err = await filesStore.downloadFile(file);
+      if (err) {
+        pushToast({
+          variant: 'error',
+          title: 'Ошибка скачивания',
+          description: err,
+        });
+      }
+    },
+    [filesStore, pushToast],
+  );
 
-  const moveOptions = useMemo(() => {
+  const moveOptions: SelectOption[] = useMemo(() => {
     const excludedId = moveTarget?.kind === 'folder' ? moveTarget.item.id : null;
     const base = [{ value: '', label: 'Корневой каталог' }];
     const others = filesStore.availableMoveFolders
@@ -204,104 +141,112 @@ export const FilesView: React.FC = observer(() => {
     return [...base, ...others];
   }, [filesStore.availableMoveFolders, moveTarget]);
 
-  const columns: TableColumn<DirectoryRow>[] = [
-    {
-      key: 'name',
-      header: 'Название',
-      render: (row) => {
-        if (row.kind === 'folder') {
-          return (
-            <button
-              type="button"
-              onClick={() => void filesStore.openFolder(row.item)}
-              className="flex items-center gap-3 text-left font-medium text-slate-900 hover:text-blue-700 transition-colors cursor-pointer min-w-0 max-w-full"
-            >
-              <Folder className="w-4 h-4 text-blue-700 shrink-0 fill-blue-50" />
-              <span className="truncate">{row.item.name}</span>
-            </button>
-          );
-        }
-        return (
-          <div className="flex items-center gap-3 min-w-0">
-            <FileText className="w-4 h-4 text-slate-500 shrink-0" />
-            <span className="truncate text-slate-800">{row.item.name}</span>
-          </div>
-        );
-      },
-    },
-    {
-      key: 'size',
-      header: 'Размер',
-      align: 'right',
-      width: '120px',
-      render: (row) => (
-        <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
-          {row.kind === 'file' ? formatBytes(row.item.size) : '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'updated',
-      header: 'Изменён',
-      align: 'right',
-      width: '170px',
-      render: (row) => (
-        <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
-          {formatDateTime(row.item.updated_at ?? row.item.created_at)}
-        </span>
-      ),
-    },
-    {
-      key: 'actions',
-      header: '',
-      align: 'right',
-      width: '104px',
-      render: (row) => {
-        const menuItems: DropdownMenuItem[] = canWrite
-          ? [
-              {
-                key: 'rename',
-                label: 'Переименовать',
-                icon: <Pencil className="w-3.5 h-3.5" />,
-                onClick: () => {
-                  setModalError(null);
-                  setRenameTarget(row);
-                  setRenameValue(row.item.name);
-                },
-              },
-              {
-                key: 'move',
-                label: 'Переместить',
-                icon: <FolderInput className="w-3.5 h-3.5" />,
-                onClick: () => openMoveDialog(row),
-              },
-              {
-                key: 'delete',
-                label: 'Удалить',
-                icon: <Trash2 className="w-3.5 h-3.5" />,
-                danger: true,
-                onClick: () => setDeleteTarget(row),
-              },
-            ]
-          : [];
-
-        return (
-          <div className="flex items-center justify-end gap-1">
-            {row.kind === 'file' ? (
-              <IconButton
-                label={`Скачать ${row.item.name}`}
-                disabled={filesStore.downloadingId === row.item.id}
-                onClick={() => void handleDownload(row.item)}
+  const columns: TableColumn<DirectoryRow>[] = useMemo(
+    () => [
+      {
+        key: 'name',
+        header: 'Название',
+        render: (row) => {
+          if (row.kind === 'folder') {
+            return (
+              <button
+                type="button"
+                onClick={() => void filesStore.openFolder(row.item)}
+                className="flex items-center gap-3 text-left font-medium text-slate-900 hover:text-blue-700 transition-colors cursor-pointer min-w-0 max-w-full"
               >
-                <Download className="w-4 h-4" />
-              </IconButton>
-            ) : null}
-            {canWrite ? <DropdownMenu items={menuItems} /> : null}
-          </div>
-        );
+                <Folder className="w-4 h-4 text-blue-700 shrink-0 fill-blue-50" />
+                <span className="truncate">{row.item.name}</span>
+              </button>
+            );
+          }
+          return (
+            <div className="flex items-center gap-3 min-w-0">
+              <FileText className="w-4 h-4 text-slate-500 shrink-0" />
+              <span className="truncate text-slate-800">{row.item.name}</span>
+            </div>
+          );
+        },
       },
-    },
-  ];
+      {
+        key: 'size',
+        header: 'Размер',
+        align: 'right',
+        width: '120px',
+        render: (row) => (
+          <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+            {row.kind === 'file' ? formatBytes(row.item.size) : '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'updated',
+        header: 'Изменён',
+        align: 'right',
+        width: '170px',
+        render: (row) => (
+          <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+            {formatDateTime(row.item.updated_at ?? row.item.created_at)}
+          </span>
+        ),
+      },
+      {
+        key: 'actions',
+        header: '',
+        align: 'right',
+        width: '104px',
+        render: (row) => {
+          const menuItems: DropdownMenuItem[] = canWrite
+            ? [
+                {
+                  key: 'rename',
+                  label: 'Переименовать',
+                  icon: <Pencil className="w-3.5 h-3.5" />,
+                  onClick: () => setRenameTarget(row),
+                },
+                {
+                  key: 'move',
+                  label: 'Переместить',
+                  icon: <FolderInput className="w-3.5 h-3.5" />,
+                  onClick: () => openMoveDialog(row),
+                },
+                {
+                  key: 'delete',
+                  label: 'Удалить',
+                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                  danger: true,
+                  onClick: () => setDeleteTarget(row),
+                },
+              ]
+            : [];
+
+          return (
+            <div className="flex items-center justify-end gap-1">
+              {row.kind === 'file' ? (
+                <IconButton
+                  label={`Скачать ${row.item.name}`}
+                  disabled={filesStore.downloadingId === row.item.id}
+                  onClick={() => void handleDownload(row.item)}
+                >
+                  <Download className="w-4 h-4" />
+                </IconButton>
+              ) : null}
+              {canWrite ? <DropdownMenu items={menuItems} /> : null}
+            </div>
+          );
+        },
+      },
+    ],
+    [canWrite, filesStore, filesStore.downloadingId, handleDownload, openMoveDialog],
+  );
+
+  const breadcrumbItems = useMemo(
+    () =>
+      filesStore.breadcrumbs.map((b, idx) => ({
+        id: b.id ?? `root-${idx}`,
+        label: b.name,
+      })),
+    [filesStore.breadcrumbs],
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -323,11 +268,7 @@ export const FilesView: React.FC = observer(() => {
               <Button
                 variant="primary"
                 leftIcon={<FolderPlus className="w-4 h-4" />}
-                onClick={() => {
-                  setModalError(null);
-                  setNewFolderName('');
-                  setCreateOpen(true);
-                }}
+                onClick={() => setCreateOpen(true)}
               >
                 Создать папку
               </Button>
@@ -355,10 +296,7 @@ export const FilesView: React.FC = observer(() => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 bg-white">
           <div className="flex flex-col gap-1 min-w-0">
             <Breadcrumbs
-              items={filesStore.breadcrumbs.map((b, idx) => ({
-                id: b.id ?? `root-${idx}`,
-                label: b.name,
-              }))}
+              items={breadcrumbItems}
               onNavigate={(idx) => void filesStore.navigateToBreadcrumb(idx)}
             />
             <div className="flex items-center gap-2 px-2 text-xs text-slate-500 tabular-nums">
@@ -417,121 +355,55 @@ export const FilesView: React.FC = observer(() => {
         />
       </Surface>
 
-      {/* Create Folder Modal */}
-      <Modal
+      <CreateFolderModal
         open={createOpen}
+        mutating={filesStore.mutating}
         onClose={() => setCreateOpen(false)}
-        title="Новая папка"
-        description="Папка будет создана в текущей открытой директории."
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setCreateOpen(false)}
-              disabled={filesStore.mutating}
-            >
-              Отмена
-            </Button>
-            <Button
-              type="submit"
-              form="create-folder-form"
-              variant="primary"
-              loading={filesStore.mutating}
-            >
-              Создать
-            </Button>
-          </>
-        }
-      >
-        <form id="create-folder-form" onSubmit={(e) => void handleCreateFolder(e)} className="space-y-4">
-          {modalError ? <Alert variant="error" message={modalError} /> : null}
-          <Input
-            label="Название папки"
-            placeholder="Например, Договоры 2026"
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            autoFocus
-          />
-        </form>
-      </Modal>
+        onSubmit={async (name) => {
+          const err = await filesStore.createFolder(name);
+          if (!err) {
+            setCreateOpen(false);
+            pushToast({ variant: 'success', title: 'Папка создана' });
+          }
+          return err;
+        }}
+      />
 
-      {/* Rename Modal */}
-      <Modal
-        open={Boolean(renameTarget)}
+      <RenameModal
+        target={renameTarget}
+        mutating={filesStore.mutating}
         onClose={() => setRenameTarget(null)}
-        title={renameTarget?.kind === 'folder' ? 'Переименовать папку' : 'Переименовать файл'}
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setRenameTarget(null)}
-              disabled={filesStore.mutating}
-            >
-              Отмена
-            </Button>
-            <Button
-              type="submit"
-              form="rename-form"
-              variant="primary"
-              loading={filesStore.mutating}
-            >
-              Сохранить
-            </Button>
-          </>
-        }
-      >
-        <form id="rename-form" onSubmit={(e) => void handleRenameSubmit(e)} className="space-y-4">
-          {modalError ? <Alert variant="error" message={modalError} /> : null}
-          <Input
-            label="Новое название"
-            value={renameValue}
-            onChange={(e) => setRenameValue(e.target.value)}
-            autoFocus
-          />
-        </form>
-      </Modal>
+        onSubmit={async (target, newName) => {
+          const err =
+            target.kind === 'folder'
+              ? await filesStore.updateFolder(target.item.id, { name: newName })
+              : await filesStore.updateFile(target.item.id, { name: newName });
+          if (!err) {
+            setRenameTarget(null);
+            pushToast({ variant: 'success', title: 'Название обновлено' });
+          }
+          return err;
+        }}
+      />
 
-      {/* Move Modal */}
-      <Modal
-        open={Boolean(moveTarget)}
+      <MoveModal
+        target={moveTarget}
+        options={moveOptions}
+        mutating={filesStore.mutating}
         onClose={() => setMoveTarget(null)}
-        title={moveTarget?.kind === 'folder' ? 'Переместить папку' : 'Переместить файл'}
-        description={`Выберите целевой каталог для «${moveTarget?.item.name ?? ''}».`}
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setMoveTarget(null)}
-              disabled={filesStore.mutating}
-            >
-              Отмена
-            </Button>
-            <Button
-              type="submit"
-              form="move-form"
-              variant="primary"
-              loading={filesStore.mutating}
-            >
-              Переместить
-            </Button>
-          </>
-        }
-      >
-        <form id="move-form" onSubmit={(e) => void handleMoveSubmit(e)} className="space-y-4">
-          {modalError ? <Alert variant="error" message={modalError} /> : null}
-          <Select
-            label="Папка назначения"
-            value={moveParentId}
-            onChange={(e) => setMoveParentId(e.target.value)}
-            options={moveOptions}
-          />
-        </form>
-      </Modal>
+        onSubmit={async (target, destination) => {
+          const err =
+            target.kind === 'folder'
+              ? await filesStore.updateFolder(target.item.id, { parent_id: destination })
+              : await filesStore.updateFile(target.item.id, { folder_id: destination });
+          if (!err) {
+            setMoveTarget(null);
+            pushToast({ variant: 'success', title: 'Объект перемещён' });
+          }
+          return err;
+        }}
+      />
 
-      {/* Delete Confirm */}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
@@ -549,3 +421,175 @@ export const FilesView: React.FC = observer(() => {
     </div>
   );
 });
+
+const CreateFolderModal: React.FC<{
+  open: boolean;
+  mutating: boolean;
+  onClose: () => void;
+  onSubmit: (name: string) => Promise<string | null>;
+}> = ({ open, mutating, onClose, onSubmit }) => {
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setName('');
+      setError(null);
+    }
+  }, [open]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const err = await onSubmit(name);
+    if (err) setError(err);
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Новая папка"
+      description="Папка будет создана в текущей открытой директории."
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={mutating}>
+            Отмена
+          </Button>
+          <Button type="submit" form="create-folder-form" variant="primary" loading={mutating}>
+            Создать
+          </Button>
+        </>
+      }
+    >
+      <form id="create-folder-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {error ? <Alert variant="error" message={error} /> : null}
+        <Input
+          label="Название папки"
+          placeholder="Например, Договоры 2026"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoFocus
+        />
+      </form>
+    </Modal>
+  );
+};
+
+const RenameModal: React.FC<{
+  target: DirectoryRow | null;
+  mutating: boolean;
+  onClose: () => void;
+  onSubmit: (target: DirectoryRow, newName: string) => Promise<string | null>;
+}> = ({ target, mutating, onClose, onSubmit }) => {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (target) {
+      setValue(target.item.name);
+      setError(null);
+    }
+  }, [target]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!target) return;
+    setError(null);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setError('Введите новое название.');
+      return;
+    }
+    const err = await onSubmit(target, trimmed);
+    if (err) setError(err);
+  };
+
+  return (
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      title={target?.kind === 'folder' ? 'Переименовать папку' : 'Переименовать файл'}
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={mutating}>
+            Отмена
+          </Button>
+          <Button type="submit" form="rename-form" variant="primary" loading={mutating}>
+            Сохранить
+          </Button>
+        </>
+      }
+    >
+      <form id="rename-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {error ? <Alert variant="error" message={error} /> : null}
+        <Input
+          label="Новое название"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          autoFocus
+        />
+      </form>
+    </Modal>
+  );
+};
+
+const MoveModal: React.FC<{
+  target: DirectoryRow | null;
+  options: SelectOption[];
+  mutating: boolean;
+  onClose: () => void;
+  onSubmit: (target: DirectoryRow, destination: string | null) => Promise<string | null>;
+}> = ({ target, options, mutating, onClose, onSubmit }) => {
+  const [parentId, setParentId] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (target) {
+      const currentParent =
+        target.kind === 'folder' ? target.item.parent_id : target.item.folder_id;
+      setParentId(currentParent ?? '');
+      setError(null);
+    }
+  }, [target]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!target) return;
+    setError(null);
+    const err = await onSubmit(target, parentId === '' ? null : parentId);
+    if (err) setError(err);
+  };
+
+  return (
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      title={target?.kind === 'folder' ? 'Переместить папку' : 'Переместить файл'}
+      description={`Выберите целевой каталог для «${target?.item.name ?? ''}».`}
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={mutating}>
+            Отмена
+          </Button>
+          <Button type="submit" form="move-form" variant="primary" loading={mutating}>
+            Переместить
+          </Button>
+        </>
+      }
+    >
+      <form id="move-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {error ? <Alert variant="error" message={error} /> : null}
+        <Select
+          label="Папка назначения"
+          value={parentId}
+          onChange={(e) => setParentId(e.target.value)}
+          options={options}
+        />
+      </form>
+    </Modal>
+  );
+};

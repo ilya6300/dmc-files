@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
 import { Button } from './Button';
 
@@ -51,6 +51,15 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   const renderNavLinks = (onAfterSelect?: () => void) => (
     <nav className="flex flex-col gap-1 px-3 py-4" aria-label="Основная навигация">
@@ -117,7 +126,12 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen ? (
-        <div className="lg:hidden fixed inset-0 top-14 z-30 bg-slate-900/30">
+        <div
+          className="lg:hidden fixed inset-0 top-14 z-30 bg-slate-900/30"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileMenuOpen(false);
+          }}
+        >
           <div className="w-72 max-w-[85vw] h-full bg-white border-r border-slate-200 flex flex-col justify-between">
             {renderNavLinks(() => setMobileMenuOpen(false))}
             <div className="border-t border-slate-200 p-4">
