@@ -51,7 +51,7 @@ export const AuthProgressModal: React.FC<AuthProgressModalProps> = ({
         {/* Corporate Blue Header with DMC Logo */}
         <div className="bg-gradient-to-r from-[#236192] to-[#1a4b73] px-6 py-5 text-white">
           <div className="flex items-center gap-3.5">
-            <div className="inline-flex items-center justify-center rounded-[8px] bg-white px-2.5 py-1.5 shadow-xs shrink-0">
+            <div className="inline-flex items-center justify-center rounded-[8px] px-2.5 py-1.5 shadow-xs shrink-0">
               <img
                 src={DMC_LOGO_SRC}
                 alt="DMC"

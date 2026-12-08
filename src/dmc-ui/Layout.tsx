@@ -13,7 +13,7 @@ export const BrandLogo: React.FC<{
 }> = ({ compact = false, onDark = false, subtitle }) => {
   if (compact) {
     return (
-      <div className="inline-flex items-center justify-center w-10 h-10 rounded-[8px] bg-white p-1 shrink-0 shadow-xs">
+      <div className="inline-flex items-center justify-center w-10 h-10 rounded-[8px] p-1 shrink-0 shadow-xs">
         <img
           src={DMC_LOGO_SRC}
           alt="DMC"
@@ -24,21 +24,23 @@ export const BrandLogo: React.FC<{
   }
 
   return (
-    <div className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 min-w-0">
+    <div className="inline-flex flex-col items-end gap-1 whitespace-nowrap shrink-0 min-w-0">
       <div
-        className={`inline-flex items-center justify-center rounded-[8px] shrink-0 overflow-hidden ${
-          onDark ? 'bg-white px-2 py-1 shadow-xs' : ''
+        className={`inline-flex items-center justify-center rounded-[6px] shrink-0 overflow-hidden ${
+          onDark ? 'bg-white pl-1.5 pr-0.5 py-1 shadow-xs' : ''
         }`}
       >
         <img
           src={DMC_LOGO_SRC}
           alt="DMC"
-          className={onDark ? 'h-7 w-auto object-contain' : 'h-10 w-auto object-contain'}
+          className={
+            onDark ? 'h-6 md:h-7 w-auto object-contain' : 'h-10 w-auto object-contain'
+          }
         />
       </div>
       {subtitle ? (
         <span
-          className={`text-[11px] font-medium truncate ${
+          className={`text-[11px] font-medium leading-none text-right truncate ${
             onDark ? 'text-[#cbd5e1]' : 'text-[var(--dmc-color-text-secondary)]'
           }`}
         >
