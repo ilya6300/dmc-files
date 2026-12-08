@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MoreHorizontal, X } from 'lucide-react';
 import { Button } from './Button';
 
@@ -250,23 +251,77 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
   ariaLabel = 'Действия',
 }) => {
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{
+    right: number;
+    bottom?: number;
+    top?: number;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) {
+      setCoords(null);
+      return;
+    }
+
+    const updatePosition = () => {
+      if (!triggerRef.current) return;
+      const rect = triggerRef.current.getBoundingClientRect();
+      const menuHeight = menuRef.current?.offsetHeight || items.length * 36 + 10;
+      const right = Math.max(8, window.innerWidth - rect.right);
+
+      // Prefer opening upwards; flip downwards only if there isn't room above
+      const canOpenUpwards = rect.top >= menuHeight + 12;
+      if (canOpenUpwards || rect.top >= window.innerHeight - rect.bottom) {
+        setCoords({
+          right,
+          bottom: Math.max(8, window.innerHeight - rect.top + 4),
+        });
+      } else {
+        setCoords({
+          right,
+          top: Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4),
+        });
+      }
+    };
+
+    updatePosition();
+    const raf = window.requestAnimationFrame(updatePosition);
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node;
+      if (
+        containerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
+    const onScrollOrResize = (e: Event) => {
+      if (e.type === 'scroll' && menuRef.current?.contains(e.target as Node)) {
+        return;
+      }
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
     return () => {
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
     };
   }, [open]);
 
@@ -275,6 +330,7 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
   return (
     <div ref={containerRef} className="relative inline-block text-left">
       <button
+        ref={triggerRef}
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
@@ -287,33 +343,48 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
         <MoreHorizontal className="w-4 h-4" />
       </button>
 
-      {open ? (
-        <div
-          className="absolute right-0 mt-1 w-48 rounded-[8px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface)] py-1 shadow-[var(--dmc-card-shadow)] z-30"
-          role="menu"
-        >
-          {items.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpen(false);
-                item.onClick();
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium transition-colors cursor-pointer ${
-                item.danger
-                  ? 'text-[#df2727] hover:bg-[#df2727]/10'
-                  : 'text-[var(--dmc-color-text-primary)] hover:bg-[var(--dmc-color-focus-bg)] hover:text-[#2196f3]'
-              }`}
+      {open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={menuRef}
+              role="menu"
+              style={
+                coords
+                  ? {
+                      right: coords.right,
+                      ...(coords.bottom !== undefined
+                        ? { bottom: coords.bottom }
+                        : { top: coords.top }),
+                    }
+                  : { visibility: 'hidden', top: 0, right: 0 }
+              }
+              className="fixed z-50 w-48 rounded-[8px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface)] py-1 shadow-[var(--dmc-card-shadow)]"
             >
-              {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
-              <span className="truncate">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {items.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpen(false);
+                    item.onClick();
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium transition-colors cursor-pointer ${
+                    item.danger
+                      ? 'text-[#df2727] hover:bg-[#df2727]/10'
+                      : 'text-[var(--dmc-color-text-primary)] hover:bg-[var(--dmc-color-focus-bg)] hover:text-[#2196f3]'
+                  }`}
+                >
+                  {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 };
+

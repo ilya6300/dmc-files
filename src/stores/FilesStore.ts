@@ -420,6 +420,17 @@ export class FilesStore {
     }
   }
 
+  async fetchFileContent(fileId: string, signal?: AbortSignal): Promise<Blob> {
+    return apiClient.request<Blob>(
+      `/files/${encodeURIComponent(fileId)}/content`,
+      {
+        method: 'GET',
+        responseType: 'blob',
+        signal,
+      },
+    );
+  }
+
   async downloadFile(file: FileItem): Promise<string | null> {
     runInAction(() => {
       this.downloadingId = file.id;

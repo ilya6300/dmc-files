@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import {
   Download,
+  Eye,
   FileText,
   Folder,
   FolderInput,
@@ -20,6 +21,7 @@ import {
   DropdownMenu,
   EmptyState,
   FileDropzone,
+  FilePreviewModal,
   IconButton,
   Input,
   Modal,
@@ -32,7 +34,12 @@ import {
 import type { DropdownMenuItem, SelectOption, TableColumn } from '@dmc-ui';
 import { useStores } from '../stores/RootStore';
 import type { FileItem, FolderItem } from '../types/api';
-import { formatBytes, formatDateTime, getFileFormatLabel } from '../utils/format';
+import {
+  formatBytes,
+  formatDateTime,
+  getFileFormatLabel,
+  getPreviewKind,
+} from '../utils/format';
 
 type DirectoryRow =
   | { kind: 'folder'; id: string; item: FolderItem }
@@ -47,6 +54,7 @@ export const FilesView: React.FC = observer(() => {
   const [renameTarget, setRenameTarget] = useState<DirectoryRow | null>(null);
   const [moveTarget, setMoveTarget] = useState<DirectoryRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DirectoryRow | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<FileItem | null>(null);
 
   useEffect(() => {
     void filesStore.loadDirectory(filesStore.currentFolderId);
@@ -111,12 +119,20 @@ export const FilesView: React.FC = observer(() => {
       return;
     }
 
+    if (deleteTarget.kind === 'file' && previewTarget?.id === deleteTarget.item.id) {
+      setPreviewTarget(null);
+    }
     setDeleteTarget(null);
     pushToast({
       variant: 'success',
       title: deleteTarget.kind === 'folder' ? 'Папка удалена' : 'Файл удалён',
     });
-  }, [deleteTarget, filesStore, pushToast]);
+  }, [deleteTarget, filesStore, previewTarget?.id, pushToast]);
+
+  const handleLoadPreviewContent = useCallback(
+    (fileId: string, signal?: AbortSignal) => filesStore.fetchFileContent(fileId, signal),
+    [filesStore],
+  );
 
   const handleDownload = useCallback(
     async (file: FileItem) => {
@@ -157,6 +173,24 @@ export const FilesView: React.FC = observer(() => {
               >
                 <Folder className="w-4 h-4 text-[#2196f3] shrink-0 fill-[#2196f3]/15" />
                 <span className="truncate">{row.item.name}</span>
+              </button>
+            );
+          }
+          const isPreviewable = Boolean(
+            getPreviewKind(row.item.name, row.item.mime_type),
+          );
+          if (isPreviewable) {
+            return (
+              <button
+                type="button"
+                title={`Предпросмотр: ${row.item.name}`}
+                onClick={() => setPreviewTarget(row.item)}
+                className="flex items-center gap-3 text-left text-[var(--dmc-color-text-primary)] hover:text-[#2196f3] transition-colors cursor-pointer min-w-0 max-w-full"
+              >
+                <FileText className="w-4 h-4 text-[#2196f3] shrink-0" />
+                <span className="truncate font-medium">
+                  {row.item.name || 'Без названия'}
+                </span>
               </button>
             );
           }
@@ -211,8 +245,11 @@ export const FilesView: React.FC = observer(() => {
         key: 'actions',
         header: '',
         align: 'right',
-        width: '104px',
+        width: '136px',
         render: (row) => {
+          const isPreviewable =
+            row.kind === 'file' &&
+            Boolean(getPreviewKind(row.item.name, row.item.mime_type));
           const menuItems: DropdownMenuItem[] = canWrite
             ? [
                 {
@@ -239,6 +276,14 @@ export const FilesView: React.FC = observer(() => {
 
           return (
             <div className="flex items-center justify-end gap-1">
+              {row.kind === 'file' && isPreviewable ? (
+                <IconButton
+                  label={`Предпросмотр ${row.item.name}`}
+                  onClick={() => setPreviewTarget(row.item)}
+                >
+                  <Eye className="w-4 h-4" />
+                </IconButton>
+              ) : null}
               {row.kind === 'file' ? (
                 <IconButton
                   label={`Скачать ${row.item.name}`}
@@ -435,6 +480,14 @@ export const FilesView: React.FC = observer(() => {
         confirmLabel="Удалить"
         danger
         loading={filesStore.mutating}
+      />
+
+      <FilePreviewModal
+        file={previewTarget}
+        open={Boolean(previewTarget)}
+        onClose={() => setPreviewTarget(null)}
+        onLoadContent={handleLoadPreviewContent}
+        onDownload={(file) => void handleDownload(file)}
       />
     </div>
   );

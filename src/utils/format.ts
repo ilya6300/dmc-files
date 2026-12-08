@@ -60,3 +60,35 @@ export function getFileFormatLabel(name: string, mimeType?: string | null): stri
   }
   return 'Файл';
 }
+
+export type PreviewFileKind = 'txt' | 'doc' | 'docx' | 'pdf';
+
+export function getPreviewKind(
+  name: string,
+  mimeType?: string | null,
+): PreviewFileKind | null {
+  const trimmed = name.trim().toLowerCase();
+  const lastDot = trimmed.lastIndexOf('.');
+  if (lastDot > 0 && lastDot < trimmed.length - 1) {
+    const ext = trimmed.slice(lastDot + 1);
+    if (ext === 'txt') return 'txt';
+    if (ext === 'doc') return 'doc';
+    if (ext === 'docx') return 'docx';
+    if (ext === 'pdf') return 'pdf';
+  }
+
+  const normalizedMime = (mimeType ?? '').split(';')[0].trim().toLowerCase();
+  switch (normalizedMime) {
+    case 'text/plain':
+      return 'txt';
+    case 'application/msword':
+      return 'doc';
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      return 'docx';
+    case 'application/pdf':
+      return 'pdf';
+    default:
+      return null;
+  }
+}
+

@@ -35,6 +35,9 @@ export type {
   AuthStepStatus,
 } from './AuthProgressModal';
 
+export { FilePreviewModal } from './FilePreviewModal';
+export type { FilePreviewModalProps } from './FilePreviewModal';
+
 export { Table, EmptyState, Alert, Breadcrumbs, SegmentedTabs } from './DataDisplay';
 export type {
   TableColumn,
