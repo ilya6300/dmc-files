@@ -31,6 +31,7 @@ export interface RequestOptions {
   isMultipart?: boolean;
   responseType?: "json" | "blob" | "void";
   skipAuthRefresh?: boolean;
+  authTokenOverride?: string | null;
   client?: AxiosInstance;
   expectedStatus?: number;
   signal?: AbortSignal;
@@ -84,7 +85,9 @@ export class ApiClient {
     const sameOrigin = isSafeSameOriginPath(path, activeClient);
 
     const headers: Record<string, string> = {};
-    const accessToken = sameOrigin ? this.delegate?.getAccessToken() : null;
+    const accessToken = sameOrigin
+      ? (this.delegate?.getAccessToken() ?? options.authTokenOverride ?? null)
+      : null;
     if (accessToken) {
       headers.Authorization = `Bearer ${accessToken}`;
     }

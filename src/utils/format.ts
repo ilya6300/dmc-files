@@ -25,3 +25,38 @@ export function formatDateTime(iso?: string): string {
     minute: '2-digit',
   }).format(date);
 }
+
+const MIME_FORMAT_MAP: Record<string, string> = {
+  'application/vnd.android.package-archive': 'APK',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOCX',
+  'application/msword': 'DOC',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLSX',
+  'application/vnd.ms-excel': 'XLS',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'PPTX',
+  'application/pdf': 'PDF',
+  'application/zip': 'ZIP',
+  'application/x-rar-compressed': 'RAR',
+  'application/x-7z-compressed': '7Z',
+  'text/plain': 'TXT',
+  'text/csv': 'CSV',
+  'application/json': 'JSON',
+  'application/octet-stream': 'BIN',
+};
+
+export function getFileFormatLabel(name: string, mimeType?: string | null): string {
+  const trimmed = name.trim();
+  const lastDot = trimmed.lastIndexOf('.');
+  if (lastDot > 0 && lastDot < trimmed.length - 1) {
+    const ext = trimmed.slice(lastDot + 1).trim();
+    if (/^[a-zA-Z0-9]{1,10}$/.test(ext)) {
+      return ext.toUpperCase();
+    }
+  }
+  if (mimeType) {
+    const mapped = MIME_FORMAT_MAP[mimeType.toLowerCase()];
+    if (mapped) return mapped;
+    const sub = mimeType.split('/')[1]?.split(';')[0]?.trim();
+    if (sub && sub.length <= 12) return sub.toUpperCase();
+  }
+  return 'Файл';
+}

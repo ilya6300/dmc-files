@@ -32,7 +32,7 @@ import {
 import type { DropdownMenuItem, SelectOption, TableColumn } from '@dmc-ui';
 import { useStores } from '../stores/RootStore';
 import type { FileItem, FolderItem } from '../types/api';
-import { formatBytes, formatDateTime } from '../utils/format';
+import { formatBytes, formatDateTime, getFileFormatLabel } from '../utils/format';
 
 type DirectoryRow =
   | { kind: 'folder'; id: string; item: FolderItem }
@@ -151,6 +151,7 @@ export const FilesView: React.FC = observer(() => {
             return (
               <button
                 type="button"
+                title={row.item.name}
                 onClick={() => void filesStore.openFolder(row.item)}
                 className="flex items-center gap-3 text-left font-medium text-[var(--dmc-color-text-primary)] hover:text-[#2196f3] transition-colors cursor-pointer min-w-0 max-w-full"
               >
@@ -160,12 +161,29 @@ export const FilesView: React.FC = observer(() => {
             );
           }
           return (
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-3 min-w-0" title={row.item.name}>
               <FileText className="w-4 h-4 text-[var(--dmc-color-text-secondary)] shrink-0" />
-              <span className="truncate text-[var(--dmc-color-text-primary)]">{row.item.name}</span>
+              <span className="truncate text-[var(--dmc-color-text-primary)]">
+                {row.item.name || 'Без названия'}
+              </span>
             </div>
           );
         },
+      },
+      {
+        key: 'format',
+        header: 'Формат',
+        width: '110px',
+        render: (row) => (
+          <span
+            className="font-mono text-xs text-[var(--dmc-color-text-secondary)] whitespace-nowrap"
+            title={row.kind === 'file' ? (row.item.mime_type ?? undefined) : undefined}
+          >
+            {row.kind === 'folder'
+              ? 'Папка'
+              : getFileFormatLabel(row.item.name, row.item.mime_type)}
+          </span>
+        ),
       },
       {
         key: 'size',
@@ -174,7 +192,7 @@ export const FilesView: React.FC = observer(() => {
         width: '120px',
         render: (row) => (
           <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
-            {row.kind === 'file' ? formatBytes(row.item.size) : '—'}
+            {row.kind === 'file' ? formatBytes(row.item.size ?? row.item.size_bytes) : '—'}
           </span>
         ),
       },

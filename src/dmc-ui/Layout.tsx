@@ -4,47 +4,46 @@ import { ThemeSelect } from './ThemeContext';
 
 const COLLAPSE_STORAGE_KEY = 'dmc-ui-header-collapsed';
 
+const DMC_LOGO_SRC = `${import.meta.env.BASE_URL}assets/aistudio/Logo_DMC_512_14f0c466.png`;
+
 export const BrandLogo: React.FC<{
   compact?: boolean;
   onDark?: boolean;
   subtitle?: string;
 }> = ({ compact = false, onDark = false, subtitle }) => {
+  if (compact) {
+    return (
+      <div className="inline-flex items-center justify-center w-10 h-10 rounded-[8px] bg-white p-1 shrink-0 shadow-xs">
+        <img
+          src={DMC_LOGO_SRC}
+          alt="DMC"
+          className="w-full h-full object-contain"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 min-w-0">
-      <svg
-        width="28"
-        height="28"
-        viewBox="0 0 28 28"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-        className="shrink-0"
+      <div
+        className={`inline-flex items-center justify-center rounded-[8px] shrink-0 overflow-hidden ${
+          onDark ? 'bg-white px-2 py-1 shadow-xs' : ''
+        }`}
       >
-        <rect width="28" height="28" rx="6" fill="#2196f3" />
-        <rect x="6" y="6" width="6" height="6" rx="1.5" fill="#FFFFFF" />
-        <rect x="16" y="6" width="6" height="6" rx="1.5" fill="#f0b323" />
-        <rect x="6" y="16" width="6" height="6" rx="1.5" fill="#93C5FD" />
-        <rect x="16" y="16" width="6" height="6" rx="1.5" fill="#FFFFFF" />
-      </svg>
-      {!compact ? (
-        <div className="flex flex-col min-w-0 leading-none">
-          <span
-            className={`font-display text-[19px] font-bold tracking-[0.04em] ${
-              onDark ? 'text-[#f8fafc]' : 'text-[var(--dmc-color-text-primary)]'
-            }`}
-          >
-            DMC
-          </span>
-          {subtitle ? (
-            <span
-              className={`mt-0.5 text-[11px] font-medium truncate ${
-                onDark ? 'text-[#94a3b8]' : 'text-[var(--dmc-color-text-secondary)]'
-              }`}
-            >
-              {subtitle}
-            </span>
-          ) : null}
-        </div>
+        <img
+          src={DMC_LOGO_SRC}
+          alt="DMC"
+          className={onDark ? 'h-7 w-auto object-contain' : 'h-10 w-auto object-contain'}
+        />
+      </div>
+      {subtitle ? (
+        <span
+          className={`text-[11px] font-medium truncate ${
+            onDark ? 'text-[#cbd5e1]' : 'text-[var(--dmc-color-text-secondary)]'
+          }`}
+        >
+          {subtitle}
+        </span>
       ) : null}
     </div>
   );

@@ -28,6 +28,13 @@ export type {
   DropdownMenuProps,
 } from './Overlay';
 
+export { AuthProgressModal } from './AuthProgressModal';
+export type {
+  AuthProgressModalProps,
+  AuthProgressStep,
+  AuthStepStatus,
+} from './AuthProgressModal';
+
 export { Table, EmptyState, Alert, Breadcrumbs, SegmentedTabs } from './DataDisplay';
 export type {
   TableColumn,

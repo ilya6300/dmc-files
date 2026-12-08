@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
-import { FolderOpen, Loader2, Newspaper, Shield } from 'lucide-react';
-import { AppShell, ThemeProvider, ToastProvider } from '@dmc-ui';
-import type { NavItem } from '@dmc-ui';
+import { FolderOpen, Newspaper, Shield } from 'lucide-react';
+import { AppShell, AuthProgressModal, ThemeProvider, ToastProvider } from '@dmc-ui';
+import type { AuthProgressStep, NavItem } from '@dmc-ui';
 import { StoreProvider, useStores } from './stores/RootStore';
 import { AdminView } from './views/AdminView';
 import { FilesView } from './views/FilesView';
@@ -18,6 +18,17 @@ const WorkspaceShell: React.FC = observer(() => {
   // Bootstrap session: handles /auth/callback?ticket=..., /oauth/callback?code=..., and refresh_token check
   useEffect(() => {
     void authStore.bootstrapSession();
+  }, [authStore]);
+
+  // Reset redirect overlay if the user returns via browser back-forward cache
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        authStore.cancelRedirect();
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
   }, [authStore]);
 
   const navItems: NavItem[] = useMemo(() => {
@@ -50,42 +61,171 @@ const WorkspaceShell: React.FC = observer(() => {
     }
   }, [activeSection, authStore.canManageUsers]);
 
-  if (authStore.isInitializing) {
-    return (
-      <div className="min-h-screen bg-[var(--dmc-color-background)] flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-7 h-7 text-[#2196f3] animate-spin" />
-        <p className="text-[14px] text-[var(--dmc-color-text-secondary)]">Проверка сессии…</p>
-      </div>
-    );
+  const authProgress = useMemo<{
+    open: boolean;
+    title: string;
+    subtitle: string;
+    steps: AuthProgressStep[];
+    onCancel?: () => void;
+  }>(() => {
+    const waitingPermissions =
+      authStore.isAuthenticated &&
+      !authStore.permissionsLoaded &&
+      authStore.isLoadingPermissions;
+
+    if (authStore.isRedirectingToBitrix) {
+      return {
+        open: true,
+        title: 'Переход в Битрикс24',
+        subtitle: 'Подготавливаем защищённый запрос авторизации',
+        onCancel: () => authStore.cancelRedirect(),
+        steps: [
+          {
+            key: 'bitrix-redirect',
+            label: 'Соединение с Битрикс24',
+            description: 'Перенаправление на страницу подтверждения учётной записи…',
+            status: 'active',
+          },
+          {
+            key: 'token',
+            label: 'Получение токена сессии',
+            status: 'pending',
+          },
+          {
+            key: 'permissions',
+            label: 'Загрузка прав доступа',
+            status: 'pending',
+          },
+        ],
+      };
+    }
+
+    if (authStore.isExchangingCode || (authStore.authFlow === 'oauth' && waitingPermissions)) {
+      const step2Done = !authStore.isExchangingCode;
+      return {
+        open: true,
+        title: 'Вход через Битрикс24',
+        subtitle: 'Выполняется проверка авторизации и настройка доступа',
+        steps: [
+          {
+            key: 'bitrix-callback',
+            label: 'Проверка ответа Битрикс24',
+            status: 'done',
+          },
+          {
+            key: 'token',
+            label: 'Получение токена сессии',
+            description: 'Обмениваем код подтверждения на защищённую сессию…',
+            status: step2Done ? 'done' : 'active',
+          },
+          {
+            key: 'permissions',
+            label: 'Загрузка прав доступа',
+            description: 'Получаем роли и разрешения учётной записи…',
+            status: step2Done ? 'active' : 'pending',
+          },
+        ],
+      };
+    }
+
+    if (authStore.isRefreshingOnBoot || waitingPermissions) {
+      const step2Done = authStore.isAuthenticated && !authStore.isRefreshingOnBoot;
+      return {
+        open: true,
+        title: 'Восстановление сессии',
+        subtitle: 'Проверяем действующий ключ доступа',
+        steps: [
+          {
+            key: 'vault',
+            label: 'Проверка сохранённой сессии',
+            status: 'done',
+          },
+          {
+            key: 'refresh',
+            label: 'Обновление токена сессии',
+            description: 'Запрашиваем актуальный токен доступа…',
+            status: step2Done ? 'done' : 'active',
+          },
+          {
+            key: 'permissions',
+            label: 'Загрузка прав доступа',
+            description: 'Синхронизируем права для разделов системы…',
+            status: step2Done ? 'active' : 'pending',
+          },
+        ],
+      };
+    }
+
+    return {
+      open: false,
+      title: '',
+      subtitle: '',
+      steps: [],
+    };
+  }, [
+    authStore,
+    authStore.authFlow,
+    authStore.isAuthenticated,
+    authStore.isExchangingCode,
+    authStore.isLoadingPermissions,
+    authStore.isRedirectingToBitrix,
+    authStore.isRefreshingOnBoot,
+    authStore.permissionsLoaded,
+  ]);
+
+  if (authStore.isInitializing && !authProgress.open) {
+    return <div className="min-h-screen bg-[var(--dmc-color-background)]" />;
   }
 
   if (!authStore.isAuthenticated) {
-    return <LoginView />;
+    return (
+      <>
+        <LoginView />
+        <AuthProgressModal
+          open={authProgress.open}
+          title={authProgress.title}
+          subtitle={authProgress.subtitle}
+          steps={authProgress.steps}
+          onCancel={authProgress.onCancel}
+        />
+      </>
+    );
   }
 
   if (!authStore.permissionsLoaded && authStore.isLoadingPermissions) {
     return (
-      <div className="min-h-screen bg-[var(--dmc-color-background)] flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-7 h-7 text-[#2196f3] animate-spin" />
-        <p className="text-[14px] text-[var(--dmc-color-text-secondary)]">
-          Загрузка параметров доступа…
-        </p>
+      <div className="min-h-screen bg-[var(--dmc-color-background)]">
+        <AuthProgressModal
+          open={authProgress.open}
+          title={authProgress.title}
+          subtitle={authProgress.subtitle}
+          steps={authProgress.steps}
+        />
       </div>
     );
   }
 
   return (
-    <AppShell
-      navItems={navItems}
-      activeNavKey={activeSection}
-      onSelectNav={(key) => setActiveSection(key as SectionKey)}
-      onLogout={() => void authStore.logout()}
-      loggingOut={authStore.isLoggingOut}
-    >
-      {activeSection === 'files' ? <FilesView /> : null}
-      {activeSection === 'news' ? <NewsView /> : null}
-      {activeSection === 'admin' && authStore.canManageUsers ? <AdminView /> : null}
-    </AppShell>
+    <>
+      <AppShell
+        navItems={navItems}
+        activeNavKey={activeSection}
+        onSelectNav={(key) => setActiveSection(key as SectionKey)}
+        onLogout={() => void authStore.logout()}
+        loggingOut={authStore.isLoggingOut}
+      >
+        {activeSection === 'files' ? <FilesView /> : null}
+        {activeSection === 'news' ? <NewsView /> : null}
+        {activeSection === 'admin' && authStore.canManageUsers ? <AdminView /> : null}
+      </AppShell>
+      <AuthProgressModal
+        open={authProgress.open}
+        title={authProgress.title}
+        subtitle={authProgress.subtitle}
+        steps={authProgress.steps}
+        onCancel={authProgress.onCancel}
+      />
+    </>
   );
 });
 

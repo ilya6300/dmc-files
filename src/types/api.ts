@@ -22,10 +22,12 @@ export interface FolderItem {
 export interface FileItem {
   id: string;
   name: string;
+  display_name?: string;
   folder_id: string | null;
   size?: number;
-  mime_type?: string;
-  content_type?: string;
+  size_bytes?: number;
+  mime_type?: string | null;
+  content_type?: string | null;
   created_at?: string;
   updated_at?: string;
   uploaded_by?: string;

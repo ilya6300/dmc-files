@@ -104,16 +104,47 @@ export class FilesStore {
       if (reqId !== this.directoryRequestId) return;
 
       runInAction(() => {
-        this.folders = normalizeList<FolderItem>(rawFolders).map((item) => ({
-          ...item,
-          id: String(item.id),
-          parent_id: item.parent_id !== null && item.parent_id !== undefined ? String(item.parent_id) : null,
+        this.folders = normalizeList<Record<string, unknown>>(rawFolders).map((item) => ({
+          id: String(item.id ?? ''),
+          name: String(item.name ?? item.display_name ?? ''),
+          parent_id:
+            item.parent_id !== null && item.parent_id !== undefined
+              ? String(item.parent_id)
+              : null,
+          created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
+          updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
         }));
-        this.files = normalizeList<FileItem>(rawFiles).map((item) => ({
-          ...item,
-          id: String(item.id),
-          folder_id: item.folder_id !== null && item.folder_id !== undefined ? String(item.folder_id) : null,
-        }));
+        this.files = normalizeList<Record<string, unknown>>(rawFiles).map((item) => {
+          const resolvedName = String(
+            item.display_name ?? item.name ?? item.filename ?? '',
+          );
+          const resolvedSize =
+            typeof item.size_bytes === 'number'
+              ? item.size_bytes
+              : typeof item.size === 'number'
+                ? item.size
+                : undefined;
+          const resolvedMime =
+            typeof item.mime_type === 'string'
+              ? item.mime_type
+              : typeof item.content_type === 'string'
+                ? item.content_type
+                : null;
+          return {
+            id: String(item.id ?? ''),
+            name: resolvedName,
+            display_name: resolvedName,
+            folder_id:
+              item.folder_id !== null && item.folder_id !== undefined
+                ? String(item.folder_id)
+                : null,
+            size: resolvedSize,
+            size_bytes: resolvedSize,
+            mime_type: resolvedMime,
+            created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
+            updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
+          };
+        });
         this.loading = false;
       });
     } catch (err) {
@@ -186,7 +217,8 @@ export class FilesStore {
     try {
       const payload: Record<string, unknown> = { name: trimmed };
       if (this.currentFolderId !== null) {
-        payload.parent_id = this.currentFolderId;
+        const numericId = Number(this.currentFolderId);
+        payload.parent_id = Number.isFinite(numericId) ? numericId : this.currentFolderId;
       }
       await apiClient.request('/folders', { method: 'POST', body: payload });
       await this.loadDirectory(this.currentFolderId);
@@ -212,9 +244,21 @@ export class FilesStore {
     });
 
     try {
+      const body: Record<string, unknown> = {};
+      if (payload.name !== undefined) {
+        body.name = payload.name;
+      }
+      if (payload.parent_id !== undefined) {
+        if (payload.parent_id === null) {
+          body.parent_id = null;
+        } else {
+          const numericId = Number(payload.parent_id);
+          body.parent_id = Number.isFinite(numericId) ? numericId : payload.parent_id;
+        }
+      }
       await apiClient.request(`/folders/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        body: payload,
+        body,
       });
       await this.loadDirectory(this.currentFolderId);
       return null;
@@ -309,16 +353,29 @@ export class FilesStore {
 
   async updateFile(
     id: string,
-    payload: { name?: string; folder_id?: string | null },
+    payload: { name?: string; display_name?: string; folder_id?: string | null },
   ): Promise<string | null> {
     runInAction(() => {
       this.mutating = true;
     });
 
     try {
+      const body: Record<string, unknown> = {};
+      const nextDisplayName = payload.display_name ?? payload.name;
+      if (nextDisplayName !== undefined) {
+        body.display_name = nextDisplayName;
+      }
+      if (payload.folder_id !== undefined) {
+        if (payload.folder_id === null) {
+          body.folder_id = null;
+        } else {
+          const numericId = Number(payload.folder_id);
+          body.folder_id = Number.isFinite(numericId) ? numericId : payload.folder_id;
+        }
+      }
       await apiClient.request(`/files/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        body: payload,
+        body,
       });
       await this.loadDirectory(this.currentFolderId);
       return null;

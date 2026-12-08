@@ -11,7 +11,7 @@ import {
 import { refreshTokenVault } from "../api/tokenVault";
 import type { AuthTokenResponse, UserPermissions } from "../types/api";
 import config from "../config.json";
-import { subReq } from "../api/api.config";
+import { setAccessTokenProvider, subReq } from "../api/api.config";
 
 const OAUTH_STATE_SESSION_KEY = "dmc_oauth_state";
 const ASCII_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -68,9 +68,12 @@ export class AuthStore {
   permissionsLoaded = false;
 
   isInitializing = true;
+  isRedirectingToBitrix = false;
   isExchangingCode = false;
+  isRefreshingOnBoot = false;
   isLoadingPermissions = false;
   isLoggingOut = false;
+  authFlow: "idle" | "redirecting" | "oauth" | "refresh" = "idle";
   authError: string | null = null;
 
   private refreshInFlight: Promise<boolean> | null = null;
@@ -90,6 +93,7 @@ export class AuthStore {
       onSessionCleared: false,
     });
 
+    setAccessTokenProvider(() => this.accessToken);
     apiClient.setAuthDelegate({
       getAccessToken: () => this.accessToken,
       isTokenExpiringSoon: () => this.isTokenExpiringSoon(),
@@ -116,6 +120,13 @@ export class AuthStore {
 
   clearError(): void {
     this.authError = null;
+  }
+
+  cancelRedirect(): void {
+    this.isRedirectingToBitrix = false;
+    if (this.authFlow === "redirecting") {
+      this.authFlow = "idle";
+    }
   }
 
   isTokenExpiringSoon(): boolean {
@@ -161,47 +172,63 @@ export class AuthStore {
   }
 
   private async performBootstrap(): Promise<void> {
-    const url = new URL(window.location.href);
-    const normalizedPath = url.pathname.replace(/\/+$/, "");
-    const ticket = url.searchParams.get("ticket");
-    const code = url.searchParams.get("code");
-    const state = url.searchParams.get("state");
-    const basePath = import.meta.env.BASE_URL || "/";
+    try {
+      const url = new URL(window.location.href);
+      const normalizedPath = url.pathname.replace(/\/+$/, "");
+      const ticket = url.searchParams.get("ticket");
+      const code = url.searchParams.get("code");
+      const state = url.searchParams.get("state");
+      const basePath = import.meta.env.BASE_URL || "/";
 
-    if (ticket) {
-      window.history.replaceState({}, document.title, basePath);
-      runInAction(() => {
-        this.isInitializing = false;
-      });
-      await this.handleTicketCallback(ticket);
-      return;
-    }
-
-    if (normalizedPath.endsWith("/oauth/callback") && code) {
-      window.history.replaceState({}, document.title, basePath);
-      runInAction(() => {
-        this.isInitializing = false;
-      });
-      await this.handleOAuthCallback(code, state);
-      return;
-    }
-
-    // Check if refresh_token exists separately and validate/restore session via /auth/refresh
-    const storedRefresh = await refreshTokenVault.get();
-    if (storedRefresh) {
-      const refreshed = await this.refreshSession();
-      if (refreshed) {
-        await this.loadPermissions();
+      if (ticket) {
+        window.history.replaceState({}, document.title, basePath);
+        runInAction(() => {
+          this.authFlow = "oauth";
+          this.isExchangingCode = true;
+          this.isInitializing = false;
+        });
+        await this.handleTicketCallback(ticket);
+        return;
       }
-    }
 
-    runInAction(() => {
-      this.isInitializing = false;
-    });
+      if (normalizedPath.endsWith("/oauth/callback") && code) {
+        window.history.replaceState({}, document.title, basePath);
+        runInAction(() => {
+          this.authFlow = "oauth";
+          this.isExchangingCode = true;
+          this.isInitializing = false;
+        });
+        await this.handleOAuthCallback(code, state);
+        return;
+      }
+
+      // Check if refresh_token exists separately and validate/restore session via /auth/refresh
+      const { refreshToken } = await refreshTokenVault.getSession();
+      if (refreshToken) {
+        runInAction(() => {
+          this.authFlow = "refresh";
+          this.isRefreshingOnBoot = true;
+        });
+        const refreshed = await this.refreshSession();
+        if (refreshed) {
+          await this.loadPermissions();
+        }
+      }
+    } finally {
+      runInAction(() => {
+        this.isRefreshingOnBoot = false;
+        this.isInitializing = false;
+        if (!this.isExchangingCode && !this.isLoadingPermissions) {
+          this.authFlow = "idle";
+        }
+      });
+    }
   }
 
   loginWithBitrix(): void {
     this.authError = null;
+    this.authFlow = "redirecting";
+    this.isRedirectingToBitrix = true;
     const state = generateOAuthState();
     try {
       sessionStorage.setItem(OAUTH_STATE_SESSION_KEY, state);
@@ -243,6 +270,7 @@ export class AuthStore {
           "Сессия авторизации недействительна или истекла. Повторите вход.",
         );
         this.isExchangingCode = false;
+        this.authFlow = "idle";
       });
       return false;
     }
@@ -303,6 +331,7 @@ export class AuthStore {
           "Код авторизации недействителен. Попробуйте войти снова.",
         );
         this.isExchangingCode = false;
+        this.authFlow = "idle";
       });
       return false;
     }
@@ -320,7 +349,7 @@ export class AuthStore {
       return false;
     }
 
-    await refreshTokenVault.save(data.refresh_token);
+    await refreshTokenVault.save(data.refresh_token, data.access_token);
 
     const validExpiresIn =
       typeof data.expires_in === "number" &&
@@ -332,12 +361,16 @@ export class AuthStore {
     runInAction(() => {
       this.accessToken = data.access_token ?? null;
       this.expiresIn = validExpiresIn;
+      this.isLoadingPermissions = true;
       this.isExchangingCode = false;
       this.authError = null;
     });
 
     this.scheduleRefreshTimer(this.expiresIn);
     await this.loadPermissions();
+    runInAction(() => {
+      this.authFlow = "idle";
+    });
     return true;
   }
 
@@ -397,11 +430,14 @@ export class AuthStore {
   }
 
   private async performRefresh(): Promise<boolean> {
-    const refreshToken = await refreshTokenVault.get();
+    const { refreshToken, accessToken: storedAccessToken } =
+      await refreshTokenVault.getSession();
     if (!refreshToken) {
       await this.clearSession();
       return false;
     }
+
+    const bearerForRefresh = this.accessToken ?? storedAccessToken;
 
     try {
       const data = await apiClient.request<Partial<AuthTokenResponse>>(
@@ -409,6 +445,7 @@ export class AuthStore {
         {
           method: "POST",
           body: { refresh_token: refreshToken },
+          authTokenOverride: bearerForRefresh,
           skipAuthRefresh: true,
         },
       );
@@ -418,9 +455,8 @@ export class AuthStore {
         return false;
       }
 
-      if (data.refresh_token) {
-        await refreshTokenVault.save(data.refresh_token);
-      }
+      const nextRefreshToken = data.refresh_token ?? refreshToken;
+      await refreshTokenVault.save(nextRefreshToken, data.access_token);
 
       runInAction(() => {
         this.accessToken = data.access_token ?? null;

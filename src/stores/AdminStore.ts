@@ -14,13 +14,35 @@ function normalizeActivity(raw: unknown): ActivityRecord[] {
   if (!Array.isArray(list)) return [];
   return list.map((entry, idx) => {
     const obj = (entry ?? {}) as Record<string, unknown>;
+    const objectTarget =
+      typeof obj.target === 'string'
+        ? obj.target
+        : typeof obj.resource === 'string'
+          ? obj.resource
+          : [obj.object_type, obj.object_name ?? obj.object_id]
+              .filter((v): v is string | number => v !== null && v !== undefined && String(v).trim() !== '')
+              .map(String)
+              .join(': ') || undefined;
+    const detailsText =
+      typeof obj.details === 'string'
+        ? obj.details
+        : obj.details && typeof obj.details === 'object'
+          ? Object.entries(obj.details as Record<string, unknown>)
+              .map(([k, v]) => `${k}: ${String(v)}`)
+              .join(', ') || undefined
+          : undefined;
     return {
       id: String(obj.id ?? `${idx}-${obj.created_at ?? ''}`),
       user_id: String(obj.user_id ?? ''),
-      user_name: typeof obj.user_name === 'string' ? obj.user_name : undefined,
+      user_name:
+        typeof obj.user_name === 'string'
+          ? obj.user_name
+          : typeof obj.user_login === 'string'
+            ? obj.user_login
+            : undefined,
       action: String(obj.action ?? ''),
-      target: typeof obj.target === 'string' ? obj.target : typeof obj.resource === 'string' ? obj.resource : undefined,
-      details: typeof obj.details === 'string' ? obj.details : undefined,
+      target: objectTarget,
+      details: detailsText,
       created_at: String(obj.created_at ?? obj.timestamp ?? ''),
     };
   });
