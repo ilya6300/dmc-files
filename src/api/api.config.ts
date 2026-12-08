@@ -26,6 +26,7 @@ export const subReq = axios.create({
   baseURL: config.SUB_API_BASE_URL,
 });
 
+
 subReq.interceptors.request.use(
   async (requestConfig: InternalAxiosRequestConfig) => {
     const token = getAccessToken();
