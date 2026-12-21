@@ -7,6 +7,7 @@ import {
   captureDragDropSnapshot,
   type UploadTreePayload,
 } from '../utils/folderUpload';
+import { formatBytes } from '../utils/format';
 
 export interface FileDropzoneProgress {
   phase: 'scanning' | 'folders' | 'files';
@@ -15,6 +16,8 @@ export interface FileDropzoneProgress {
   phaseCurrent: number;
   phaseTotal: number;
   currentName: string;
+  currentFileLoaded?: number;
+  currentFileTotal?: number;
 }
 
 export interface FileDropzoneProps {
@@ -124,6 +127,18 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       ? Math.min(1, Math.max(0, activeProgress.completed / activeProgress.total))
       : 0;
   const percent = Math.round(ratio * 100);
+
+  const showCurrentFileProgress =
+    activeProgress?.phase === 'files' &&
+    Boolean(activeProgress.currentName) &&
+    activeProgress.currentFileTotal !== undefined;
+  const currentFileLoaded = activeProgress?.currentFileLoaded ?? 0;
+  const currentFileTotal = activeProgress?.currentFileTotal ?? 0;
+  const currentFileRatio =
+    currentFileTotal > 0
+      ? Math.min(1, Math.max(0, currentFileLoaded / currentFileTotal))
+      : 0;
+  const currentFilePercent = Math.round(currentFileRatio * 100);
 
   const phaseLabel = (() => {
     if (!activeProgress || activeProgress.phase === 'scanning') {
@@ -256,6 +271,34 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
               <div className="h-full w-1/3 rounded-full bg-[#2196f3]/75 animate-pulse" />
             )}
           </div>
+
+          {showCurrentFileProgress ? (
+            <div className="mt-1 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-4 text-[11px] text-[var(--dmc-color-text-secondary)]">
+                <span className="truncate">
+                  Текущий файл
+                </span>
+                <span className="font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0">
+                  {formatBytes(currentFileLoaded)} / {formatBytes(currentFileTotal)}
+                  {currentFileTotal > 0 ? ` · ${currentFilePercent}%` : ''}
+                </span>
+              </div>
+
+              <div
+                role="progressbar"
+                aria-label={`Прогресс загрузки файла ${activeProgress.currentName}`}
+                aria-valuemin={0}
+                aria-valuemax={currentFileTotal || 100}
+                aria-valuenow={currentFileLoaded}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--dmc-color-border)]"
+              >
+                <div
+                  className="h-full w-full origin-left rounded-full bg-[#2196f3]/80 transition-transform duration-150 ease-out"
+                  style={{ transform: `scaleX(${currentFileRatio})` }}
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

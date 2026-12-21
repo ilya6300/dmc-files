@@ -14,6 +14,8 @@ export interface UploadProgressState {
   phaseCurrent: number;
   phaseTotal: number;
   currentName: string;
+  currentFileLoaded?: number;
+  currentFileTotal?: number;
 }
 
 export interface UploadTreeResult {
@@ -599,6 +601,8 @@ export class FilesStore {
           phaseCurrent: i + 1,
           phaseTotal: totalFiles,
           currentName: file.name,
+          currentFileLoaded: 0,
+          currentFileTotal: file.size,
         };
       });
 
@@ -622,6 +626,20 @@ export class FilesStore {
           method: 'POST',
           body: formData,
           isMultipart: true,
+          onUploadProgress: (loaded, total) => {
+            const fileTotal = file.size > 0 ? file.size : (total ?? 0);
+            const clampedLoaded =
+              fileTotal > 0 ? Math.min(loaded, fileTotal) : loaded;
+            runInAction(() => {
+              if (this.uploadProgress?.phase === 'files') {
+                this.uploadProgress = {
+                  ...this.uploadProgress,
+                  currentFileLoaded: clampedLoaded,
+                  currentFileTotal: fileTotal,
+                };
+              }
+            });
+          },
         });
         filesSucceeded += 1;
       } catch (err) {

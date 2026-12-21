@@ -35,6 +35,7 @@ export interface RequestOptions {
   client?: AxiosInstance;
   expectedStatus?: number;
   signal?: AbortSignal;
+  onUploadProgress?: (loaded: number, total?: number) => void;
 }
 
 function isSafeSameOriginPath(path: string, client: AxiosInstance): boolean {
@@ -103,6 +104,11 @@ export class ApiClient {
         data: options.body,
         headers,
         signal: options.signal,
+        onUploadProgress: options.onUploadProgress
+          ? (event) => {
+              options.onUploadProgress?.(event.loaded, event.total);
+            }
+          : undefined,
         responseType:
           options.responseType === "blob"
             ? "blob"
