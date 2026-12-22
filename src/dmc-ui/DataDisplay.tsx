@@ -258,8 +258,8 @@ export const SegmentedTabs: React.FC<SegmentedTabsProps> = ({
             aria-pressed={active}
             className={`inline-flex items-center gap-2 rounded-[6px] px-[14px] py-[8px] min-h-[36px] text-[13px] font-medium border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--dmc-focus-ring)] ${
               active
-                ? 'border-[#2196f3] text-[#2196f3] bg-[var(--dmc-color-focus-bg)]'
-                : 'border-[var(--dmc-color-chip-idle-border)] text-[var(--dmc-color-chip-idle-text)] bg-transparent hover:border-[#2196f3]/60'
+                ? 'border-[#2196f3] text-[#42a5f5] bg-[#2196f3]/15 shadow-xs'
+                : 'border-[var(--dmc-color-chip-idle-border)] text-[var(--dmc-color-chip-idle-text)] bg-transparent hover:border-[#2196f3]/60 hover:text-[var(--dmc-color-text-primary)]'
             }`}
           >
             {opt.icon ? <span className="shrink-0">{opt.icon}</span> : null}

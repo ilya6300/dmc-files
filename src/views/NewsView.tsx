@@ -1,6 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { observer } from 'mobx-react-lite';
-import { ArrowLeft, Newspaper, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Clock,
+  Image as ImageIcon,
+  Link2,
+  Newspaper,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import {
   Alert,
   Button,
@@ -18,10 +30,19 @@ import type { NewsItem } from '../types/api';
 import { formatDateTime } from '../utils/format';
 import {
   countNewsImages,
+  estimateReadingTime,
   extractNewsPlainText,
-  parseNewsBody,
+  getAuthorInitials,
+  getNewsTagMeta,
+  parseNewsDocument,
 } from '../utils/newsBlocks';
 import { NewsEditorView } from './NewsEditorView';
+
+function safeFormattedDate(iso?: string): string | null {
+  if (!iso) return null;
+  const formatted = formatDateTime(iso);
+  return formatted && formatted !== '—' ? formatted : null;
+}
 
 export const NewsView: React.FC = observer(() => {
   const { authStore, newsStore } = useStores();
@@ -73,6 +94,15 @@ export const NewsView: React.FC = observer(() => {
     return null;
   };
 
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      pushToast({ variant: 'success', title: 'Ссылка скопирована' });
+    } catch {
+      pushToast({ variant: 'error', title: 'Не удалось скопировать ссылку' });
+    }
+  };
+
   // Dedicated Full-Page Create / Edit View
   if (editorOpen && canPublish) {
     return (
@@ -89,11 +119,28 @@ export const NewsView: React.FC = observer(() => {
   // Article Detail View
   if (newsStore.selectedArticle) {
     const article = newsStore.selectedArticle;
-    const blocks = parseNewsBody(article.body);
+    const doc = parseNewsDocument(article.body);
+    const tagMeta = getNewsTagMeta(doc.tag);
+    const displayDate = safeFormattedDate(article.updated_at ?? article.created_at);
+    const isUpdated = Boolean(
+      article.updated_at &&
+        article.created_at &&
+        article.updated_at !== article.created_at,
+    );
+    const readingTime = estimateReadingTime(doc.blocks);
+    const authorInitials = getAuthorInitials(article.author_name);
+
+    const currentIndex = newsStore.items.findIndex((i) => i.id === article.id);
+    const prevArticle =
+      currentIndex > 0 ? newsStore.items[currentIndex - 1] : null;
+    const nextArticle =
+      currentIndex >= 0 && currentIndex < newsStore.items.length - 1
+        ? newsStore.items[currentIndex + 1]
+        : null;
 
     return (
       <div className="flex flex-col gap-5">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Button
             variant="ghost"
             leftIcon={<ArrowLeft className="w-4 h-4" />}
@@ -101,40 +148,124 @@ export const NewsView: React.FC = observer(() => {
           >
             К списку новостей
           </Button>
-          {canPublish ? (
-            <Button
+          <div className="flex items-center gap-2">
+            <IconButton
+              label="Скопировать ссылку"
               variant="secondary"
-              leftIcon={<Pencil className="w-4 h-4" />}
-              onClick={() => openEditPage(article)}
+              size="md"
+              onClick={() => void handleCopyLink()}
             >
-              Редактировать
-            </Button>
-          ) : null}
+              <Link2 className="w-4 h-4" />
+            </IconButton>
+            {canPublish ? (
+              <Button
+                variant="secondary"
+                leftIcon={<Pencil className="w-4 h-4" />}
+                onClick={() => openEditPage(article)}
+              >
+                Редактировать
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         <Surface padding="lg">
           <article className="max-w-3xl mx-auto">
-            <div className="flex items-center gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
-              {article.author_name ? (
-                <>
-                  <span>{article.author_name}</span>
-                  <span aria-hidden="true">·</span>
-                </>
-              ) : null}
-              <span>{formatDateTime(article.updated_at ?? article.created_at)}</span>
-            </div>
-            <h1 className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[var(--dmc-color-title)] leading-tight text-balance">
+            {tagMeta ? (
+              <div className="mb-3">
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${tagMeta.badgeClass}`}
+                >
+                  {tagMeta.label}
+                </span>
+              </div>
+            ) : null}
+
+            <h1 className="font-display text-2xl sm:text-[32px] font-bold text-[var(--dmc-color-text-primary)] leading-[1.2] text-balance">
               {article.title}
             </h1>
+
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
+              {article.author_name ? (
+                <div className="inline-flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#2196f3]/20 text-[10px] font-bold text-[#42a5f5]">
+                    {authorInitials}
+                  </span>
+                  <span className="font-medium text-[var(--dmc-color-text-primary)]">
+                    {article.author_name}
+                  </span>
+                </div>
+              ) : null}
+
+              {displayDate ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 opacity-75" />
+                  <span>
+                    {isUpdated ? `Обновлено ${displayDate}` : displayDate}
+                  </span>
+                </span>
+              ) : null}
+
+              <span className="inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 opacity-75" />
+                <span>~{readingTime} мин чтения</span>
+              </span>
+            </div>
+
             <Divider className="my-6" />
+
             <NewsBlocksRenderer
-              blocks={blocks}
+              blocks={doc.blocks}
               emptyFallback={
                 <p className="text-[14px] text-[var(--dmc-color-text-secondary)]">
                   Содержимое публикации отсутствует.
                 </p>
               }
             />
+
+            {prevArticle || nextArticle ? (
+              <>
+                <Divider className="mt-10 mb-6" />
+                <nav
+                  aria-label="Навигация по новостям"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                >
+                  {prevArticle ? (
+                    <button
+                      type="button"
+                      onClick={() => void newsStore.openArticle(prevArticle.id)}
+                      className="group flex flex-col items-start gap-1 rounded-[10px] border border-[var(--dmc-color-border)] px-4 py-3 text-left hover:border-[#2196f3]/60 hover:bg-[var(--dmc-color-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--dmc-color-text-secondary)]">
+                        <ArrowLeft className="w-3 h-3" />
+                        Предыдущая
+                      </span>
+                      <span className="text-[13px] font-semibold text-[var(--dmc-color-text-primary)] group-hover:text-[#42a5f5] line-clamp-1 transition-colors">
+                        {prevArticle.title}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="hidden sm:block" />
+                  )}
+
+                  {nextArticle ? (
+                    <button
+                      type="button"
+                      onClick={() => void newsStore.openArticle(nextArticle.id)}
+                      className="group flex flex-col items-end gap-1 rounded-[10px] border border-[var(--dmc-color-border)] px-4 py-3 text-right hover:border-[#2196f3]/60 hover:bg-[var(--dmc-color-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--dmc-color-text-secondary)]">
+                        Следующая
+                        <ArrowRight className="w-3 h-3" />
+                      </span>
+                      <span className="text-[13px] font-semibold text-[var(--dmc-color-text-primary)] group-hover:text-[#42a5f5] line-clamp-1 transition-colors">
+                        {nextArticle.title}
+                      </span>
+                    </button>
+                  ) : null}
+                </nav>
+              </>
+            ) : null}
           </article>
         </Surface>
       </div>
@@ -226,8 +357,12 @@ export const NewsView: React.FC = observer(() => {
         ) : (
           <div className="divide-y divide-[var(--dmc-color-border)]">
             {newsStore.filteredItems.map((item) => {
+              const doc = parseNewsDocument(item.body);
+              const tagMeta = getNewsTagMeta(doc.tag);
               const excerpt = extractNewsPlainText(item.body);
               const imageCount = countNewsImages(item.body);
+              const itemDate = safeFormattedDate(item.updated_at ?? item.created_at);
+              const readingTime = estimateReadingTime(doc.blocks);
 
               return (
                 <div
@@ -238,22 +373,33 @@ export const NewsView: React.FC = observer(() => {
                     onClick={() => void newsStore.openArticle(item.id)}
                     className="min-w-0 flex-1 cursor-pointer"
                   >
-                    <div className="flex items-center flex-wrap gap-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
-                      {item.author_name ? (
-                        <>
-                          <span>{item.author_name}</span>
-                          <span aria-hidden="true">·</span>
-                        </>
+                    <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
+                      {tagMeta ? (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${tagMeta.badgeClass}`}
+                        >
+                          {tagMeta.label}
+                        </span>
                       ) : null}
-                      <span>{formatDateTime(item.updated_at ?? item.created_at)}</span>
+                      {item.author_name ? <span>{item.author_name}</span> : null}
+                      {itemDate ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3 opacity-75" />
+                          {itemDate}
+                        </span>
+                      ) : null}
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3 opacity-75" />
+                        ~{readingTime} мин
+                      </span>
                       {imageCount > 0 ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>Изображений: {imageCount}</span>
-                        </>
+                        <span className="inline-flex items-center gap-1">
+                          <ImageIcon className="w-3 h-3 opacity-75" />
+                          {imageCount}
+                        </span>
                       ) : null}
                     </div>
-                    <h2 className="mt-1.5 font-display text-[16px] font-semibold text-[var(--dmc-color-title)] hover:text-[#2196f3] transition-colors">
+                    <h2 className="mt-2 font-display text-[17px] font-semibold text-[var(--dmc-color-text-primary)] hover:text-[#42a5f5] transition-colors">
                       {item.title}
                     </h2>
                     {excerpt ? (
