@@ -18,6 +18,7 @@ export interface TableProps<T> {
   emptyState?: React.ReactNode;
   onRowClick?: (row: T) => void;
   isRowSelected?: (row: T) => boolean;
+  getRowProps?: (row: T) => React.HTMLAttributes<HTMLTableRowElement>;
 }
 
 export function Table<T>({
@@ -29,6 +30,7 @@ export function Table<T>({
   emptyState,
   onRowClick,
   isRowSelected,
+  getRowProps,
 }: TableProps<T>) {
   if (!loading && data.length === 0 && emptyState) {
     return <>{emptyState}</>;
@@ -65,17 +67,24 @@ export function Table<T>({
               ))
             : data.map((row) => {
                 const selected = isRowSelected?.(row) ?? false;
+                const extraProps = getRowProps?.(row);
+                const extraClassName = extraProps?.className ?? '';
+                const handleClick = (e: React.MouseEvent<HTMLTableRowElement>) => {
+                  extraProps?.onClick?.(e);
+                  if (onRowClick) onRowClick(row);
+                };
                 return (
                   <tr
                     key={rowKey(row)}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    {...extraProps}
+                    onClick={onRowClick || extraProps?.onClick ? handleClick : undefined}
                     className={`h-11 transition-colors duration-100 ${
                       selected
                         ? 'bg-[var(--dmc-color-focus-bg)]/60'
                         : onRowClick
                           ? 'hover:bg-[var(--dmc-color-focus-bg)]'
                           : 'hover:bg-[var(--dmc-color-surface-subtle)]'
-                    } ${onRowClick ? 'cursor-pointer' : ''}`}
+                    } ${onRowClick ? 'cursor-pointer' : ''} ${extraClassName}`}
                   >
                   {columns.map((col) => (
                     <td

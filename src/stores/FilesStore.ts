@@ -1,11 +1,56 @@
 import JSZip from 'jszip';
 import { makeAutoObservable, runInAction } from 'mobx';
 import { ApiError, apiClient } from '../api/client';
-import type { FileItem, FolderBreadcrumb, FolderItem } from '../types/api';
+import type {
+  ChunkedUploadInitResponse,
+  ChunkedUploadStatusResponse,
+  ChunkUploadResponse,
+  FileItem,
+  FolderBreadcrumb,
+  FolderItem,
+} from '../types/api';
 import {
   buildUploadTreeFromFileList,
   type UploadTreePayload,
 } from '../utils/folderUpload';
+import {
+  buildUploadFingerprint,
+  getSavedUploadSession,
+  removeUploadSession,
+  saveUploadSession,
+} from '../utils/resumableUpload';
+
+const CHUNKED_UPLOAD_THRESHOLD_BYTES = 10 * 1024 * 1024; // 10 MB
+const DEFAULT_CHUNK_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_CHUNK_RETRIES = 5;
+const CHUNK_RETRY_BASE_DELAY_MS = 2_000;
+const CHUNK_RETRY_MAX_DELAY_MS = 20_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+function getChunkSize(
+  chunkIndex: number,
+  chunkSize: number,
+  totalSize: number,
+): number {
+  const start = chunkIndex * chunkSize;
+  const end = Math.min(start + chunkSize, totalSize);
+  return Math.max(0, end - start);
+}
+
+function isRetryableChunkError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return (
+    err.status === 0 ||
+    err.status === 408 ||
+    err.status === 429 ||
+    err.status >= 500
+  );
+}
 
 export interface UploadProgressState {
   phase: 'scanning' | 'folders' | 'files';
@@ -170,6 +215,25 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
 }
 
+export interface ClipboardItem {
+  kind: 'file' | 'folder';
+  id: string;
+  name: string;
+  sourceFolderId: string | null;
+}
+
+export interface MoveItemsResult {
+  moved: number;
+  skipped: number;
+  errors: string[];
+}
+
+const TREE_ROOT_KEY = '__ROOT__';
+
+function toTreeKey(parentId: string | null): string {
+  return parentId ?? TREE_ROOT_KEY;
+}
+
 export class FilesStore {
   currentFolderId: string | null = null;
   breadcrumbs: FolderBreadcrumb[] = [{ id: null, name: 'Корневой каталог' }];
@@ -177,6 +241,12 @@ export class FilesStore {
   folders: FolderItem[] = [];
   files: FileItem[] = [];
   availableMoveFolders: FolderItem[] = [];
+
+  treeChildren: Record<string, FolderItem[]> = {};
+  treeLoaded: Record<string, boolean> = {};
+  treeLoading: Record<string, boolean> = {};
+  treeExpanded: Record<string, boolean> = {};
+  clipboard: ClipboardItem[] = [];
 
   searchQuery = '';
   loading = false;
@@ -214,6 +284,11 @@ export class FilesStore {
     this.folders = [];
     this.files = [];
     this.availableMoveFolders = [];
+    this.treeChildren = {};
+    this.treeLoaded = {};
+    this.treeLoading = {};
+    this.treeExpanded = {};
+    this.clipboard = [];
     this.searchQuery = '';
     this.loading = false;
     this.uploading = false;
@@ -281,8 +356,12 @@ export class FilesStore {
       if (reqId !== this.directoryRequestId) return;
 
       runInAction(() => {
-        this.folders = normalizeList<Record<string, unknown>>(rawFolders).map(mapRawFolder);
+        const nextFolders = normalizeList<Record<string, unknown>>(rawFolders).map(mapRawFolder);
+        this.folders = nextFolders;
         this.files = normalizeList<Record<string, unknown>>(rawFiles).map(mapRawFile);
+        const key = toTreeKey(folderId);
+        this.treeChildren[key] = nextFolders;
+        this.treeLoaded[key] = true;
         this.loading = false;
       });
     } catch (err) {
@@ -312,6 +391,217 @@ export class FilesStore {
     this.breadcrumbs = this.breadcrumbs.slice(0, index + 1);
     this.searchQuery = '';
     await this.loadDirectory(target.id);
+  }
+
+  setClipboard(items: ClipboardItem[]): void {
+    this.clipboard = items;
+  }
+
+  clearClipboard(): void {
+    this.clipboard = [];
+  }
+
+  isInClipboard(kind: 'file' | 'folder', id: string): boolean {
+    return this.clipboard.some((item) => item.kind === kind && item.id === id);
+  }
+
+  private findFolderInTree(folderId: string): FolderItem | null {
+    for (const list of Object.values(this.treeChildren)) {
+      const found = list.find((f) => f.id === folderId);
+      if (found) return found;
+    }
+    return this.folders.find((f) => f.id === folderId) ?? null;
+  }
+
+  isDescendantFolder(candidateId: string, ancestorId: string): boolean {
+    let currentId: string | null = candidateId;
+    const visited = new Set<string>();
+    while (currentId && !visited.has(currentId)) {
+      if (currentId === ancestorId) return true;
+      visited.add(currentId);
+      const folder = this.findFolderInTree(currentId);
+      currentId = folder?.parent_id ?? null;
+    }
+    return false;
+  }
+
+  getBreadcrumbPathForFolder(folderId: string | null): FolderBreadcrumb[] {
+    const root: FolderBreadcrumb = { id: null, name: 'Корневой каталог' };
+    if (folderId === null) return [root];
+
+    const chain: FolderBreadcrumb[] = [];
+    let currentId: string | null = folderId;
+    const visited = new Set<string>();
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const folder = this.findFolderInTree(currentId);
+      if (!folder) {
+        chain.push({ id: currentId, name: 'Папка' });
+        break;
+      }
+      chain.push({ id: folder.id, name: folder.name });
+      currentId = folder.parent_id;
+    }
+    chain.reverse();
+    return [root, ...chain];
+  }
+
+  async loadTreeChildren(parentId: string | null, force = false): Promise<void> {
+    const key = toTreeKey(parentId);
+    if (!force && (this.treeLoaded[key] || this.treeLoading[key])) {
+      return;
+    }
+
+    runInAction(() => {
+      this.treeLoading[key] = true;
+    });
+
+    try {
+      const children = await this.fetchChildFolders(parentId);
+      runInAction(() => {
+        this.treeChildren[key] = children;
+        this.treeLoaded[key] = true;
+      });
+    } catch {
+      // Keep tree usable even if expanding a single folder fails
+    } finally {
+      runInAction(() => {
+        this.treeLoading[key] = false;
+      });
+    }
+  }
+
+  async ensureTreeRootLoaded(): Promise<void> {
+    await this.loadTreeChildren(null, false);
+  }
+
+  async toggleTreeFolder(folderId: string): Promise<void> {
+    const nextExpanded = !this.treeExpanded[folderId];
+    runInAction(() => {
+      this.treeExpanded[folderId] = nextExpanded;
+    });
+    if (nextExpanded) {
+      await this.loadTreeChildren(folderId, false);
+    }
+  }
+
+  async expandTreeFolder(folderId: string): Promise<void> {
+    if (!this.treeExpanded[folderId]) {
+      runInAction(() => {
+        this.treeExpanded[folderId] = true;
+      });
+    }
+    await this.loadTreeChildren(folderId, false);
+  }
+
+  async navigateToFolderFromTree(folderId: string | null): Promise<void> {
+    const nextBreadcrumbs = this.getBreadcrumbPathForFolder(folderId);
+    runInAction(() => {
+      this.breadcrumbs = nextBreadcrumbs;
+      this.searchQuery = '';
+    });
+    // Ensure ancestors are expanded
+    for (const crumb of nextBreadcrumbs) {
+      if (crumb.id !== null && crumb.id !== folderId) {
+        runInAction(() => {
+          this.treeExpanded[crumb.id!] = true;
+        });
+      }
+    }
+    await this.loadDirectory(folderId);
+  }
+
+  private async refreshTreeKeys(parentIds: Array<string | null>): Promise<void> {
+    const uniqueKeys = new Map<string, string | null>();
+    for (const pid of parentIds) {
+      uniqueKeys.set(toTreeKey(pid), pid);
+    }
+    await Promise.all(
+      Array.from(uniqueKeys.entries()).map(async ([key, pid]) => {
+        if (key === TREE_ROOT_KEY || this.treeLoaded[key] || this.treeExpanded[key]) {
+          await this.loadTreeChildren(pid, true);
+        }
+      }),
+    );
+  }
+
+  async moveItems(
+    items: ClipboardItem[],
+    targetFolderId: string | null,
+  ): Promise<MoveItemsResult> {
+    if (items.length === 0) {
+      return { moved: 0, skipped: 0, errors: [] };
+    }
+
+    runInAction(() => {
+      this.mutating = true;
+    });
+
+    let moved = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+    const affectedParents: Array<string | null> = [targetFolderId, this.currentFolderId];
+
+    const normalizedTargetId =
+      targetFolderId === null
+        ? null
+        : Number.isFinite(Number(targetFolderId))
+          ? Number(targetFolderId)
+          : targetFolderId;
+
+    try {
+      for (const item of items) {
+        if (item.sourceFolderId === targetFolderId) {
+          skipped += 1;
+          continue;
+        }
+        if (
+          item.kind === 'folder' &&
+          (item.id === targetFolderId ||
+            (targetFolderId !== null && this.isDescendantFolder(targetFolderId, item.id)))
+        ) {
+          errors.push(`«${item.name}»: нельзя переместить папку саму в себя или во вложенную папку.`);
+          continue;
+        }
+
+        try {
+          if (item.kind === 'folder') {
+            await apiClient.request(`/folders/${encodeURIComponent(item.id)}`, {
+              method: 'PATCH',
+              body: { parent_id: normalizedTargetId },
+            });
+            affectedParents.push(item.sourceFolderId);
+          } else {
+            await apiClient.request(`/files/${encodeURIComponent(item.id)}`, {
+              method: 'PATCH',
+              body: { folder_id: normalizedTargetId },
+            });
+          }
+          moved += 1;
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) {
+            errors.push(`«${item.name}»: объект с таким именем уже существует в целевой папке.`);
+          } else if (err instanceof ApiError && err.status === 404) {
+            errors.push(`«${item.name}»: целевая папка не найдена.`);
+          } else {
+            errors.push(
+              `«${item.name}»: ${err instanceof Error ? err.message : 'не удалось переместить.'}`,
+            );
+          }
+        }
+      }
+
+      if (moved > 0) {
+        await this.loadDirectory(this.currentFolderId);
+        await this.refreshTreeKeys(affectedParents);
+      }
+
+      return { moved, skipped, errors };
+    } finally {
+      runInAction(() => {
+        this.mutating = false;
+      });
+    }
   }
 
   async loadMoveTargets(): Promise<void> {
@@ -399,6 +689,11 @@ export class FilesStore {
         body,
       });
       await this.loadDirectory(this.currentFolderId);
+      const parentsToRefresh: Array<string | null> = [this.currentFolderId];
+      if (payload.parent_id !== undefined) {
+        parentsToRefresh.push(payload.parent_id);
+      }
+      void this.refreshTreeKeys(parentsToRefresh);
       return null;
     } catch (err) {
       if (err instanceof ApiError) {
@@ -428,6 +723,7 @@ export class FilesStore {
         responseType: 'void',
       });
       await this.loadDirectory(this.currentFolderId);
+      void this.refreshTreeKeys([this.currentFolderId]);
       return null;
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -506,6 +802,195 @@ export class FilesStore {
         if (matched && matched.id) {
           return { id: matched.id, created: false };
         }
+      }
+      throw err;
+    }
+  }
+
+  private async uploadChunkWithRetry(
+    uploadId: string,
+    chunkIndex: number,
+    chunkBlob: Blob,
+    onProgress: (chunkLoaded: number) => void,
+  ): Promise<void> {
+    let attempt = 0;
+    while (true) {
+      try {
+        await apiClient.request<ChunkUploadResponse>(
+          `/files/uploads/${encodeURIComponent(uploadId)}/chunks/${chunkIndex}`,
+          {
+            method: 'PUT',
+            body: chunkBlob,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+            },
+            onUploadProgress: (loaded) => {
+              onProgress(Math.min(loaded, chunkBlob.size));
+            },
+          },
+        );
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        if (attempt < MAX_CHUNK_RETRIES && isRetryableChunkError(err)) {
+          attempt += 1;
+          const delayMs = Math.min(
+            CHUNK_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1),
+            CHUNK_RETRY_MAX_DELAY_MS,
+          );
+          onProgress(0);
+          await sleep(delayMs);
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  private async uploadFileChunked(
+    file: File,
+    destFolderId: string | null,
+    onProgress: (loaded: number, total?: number) => void,
+  ): Promise<void> {
+    const fingerprint = buildUploadFingerprint(file, destFolderId);
+    const saved = getSavedUploadSession(fingerprint);
+
+    let uploadId: string | null = null;
+    let chunkSize = DEFAULT_CHUNK_SIZE_BYTES;
+    let totalChunks = Math.ceil(file.size / chunkSize);
+    const uploadedSet = new Set<number>();
+
+    if (saved) {
+      try {
+        const status = await apiClient.request<ChunkedUploadStatusResponse>(
+          `/files/uploads/${encodeURIComponent(saved.uploadId)}`,
+          { method: 'GET' },
+        );
+        if (status.status === 'completed') {
+          removeUploadSession(fingerprint);
+          onProgress(file.size, file.size);
+          return;
+        }
+        if (
+          status.status === 'in_progress' &&
+          status.chunk_size > 0 &&
+          status.total_chunks > 0 &&
+          (status.size_bytes === undefined || status.size_bytes === file.size)
+        ) {
+          uploadId = status.upload_id;
+          chunkSize = status.chunk_size;
+          totalChunks = status.total_chunks;
+          for (const idx of status.uploaded_chunks ?? []) {
+            if (idx >= 0 && idx < totalChunks) {
+              uploadedSet.add(idx);
+            }
+          }
+          saveUploadSession(fingerprint, { uploadId, chunkSize, totalChunks });
+        } else {
+          removeUploadSession(fingerprint);
+        }
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 404 || err.status === 410)
+        ) {
+          removeUploadSession(fingerprint);
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (!uploadId) {
+      const initResponse = await apiClient.request<ChunkedUploadInitResponse>(
+        '/files/uploads',
+        {
+          method: 'POST',
+          body: {
+            filename: file.name,
+            size_bytes: file.size,
+            folder_id: destFolderId !== null ? toApiFolderId(destFolderId) : null,
+            mime_type: file.type || null,
+            chunk_size: DEFAULT_CHUNK_SIZE_BYTES,
+          },
+        },
+      );
+      uploadId = initResponse.upload_id;
+      chunkSize =
+        initResponse.chunk_size > 0
+          ? initResponse.chunk_size
+          : DEFAULT_CHUNK_SIZE_BYTES;
+      totalChunks =
+        initResponse.total_chunks > 0
+          ? initResponse.total_chunks
+          : Math.ceil(file.size / chunkSize);
+      for (const idx of initResponse.uploaded_chunks ?? []) {
+        if (idx >= 0 && idx < totalChunks) {
+          uploadedSet.add(idx);
+        }
+      }
+      saveUploadSession(fingerprint, { uploadId, chunkSize, totalChunks });
+    }
+
+    let completedBytes = 0;
+    for (const idx of uploadedSet) {
+      completedBytes += getChunkSize(idx, chunkSize, file.size);
+    }
+    onProgress(completedBytes, file.size);
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      if (uploadedSet.has(chunkIndex)) {
+        continue;
+      }
+
+      const start = chunkIndex * chunkSize;
+      const end = Math.min(start + chunkSize, file.size);
+      const chunkBlob = file.slice(start, end);
+
+      try {
+        await this.uploadChunkWithRetry(
+          uploadId,
+          chunkIndex,
+          chunkBlob,
+          (chunkLoaded) => {
+            onProgress(completedBytes + chunkLoaded, file.size);
+          },
+        );
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 404 || err.status === 410)
+        ) {
+          removeUploadSession(fingerprint);
+        }
+        throw err;
+      }
+
+      uploadedSet.add(chunkIndex);
+      completedBytes += chunkBlob.size;
+      onProgress(completedBytes, file.size);
+      saveUploadSession(fingerprint, { uploadId, chunkSize, totalChunks });
+    }
+
+    try {
+      await apiClient.request(
+        `/files/uploads/${encodeURIComponent(uploadId)}/complete`,
+        {
+          method: 'POST',
+        },
+      );
+      removeUploadSession(fingerprint);
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 404 ||
+          err.status === 409 ||
+          err.status === 410 ||
+          err.status === 422)
+      ) {
+        removeUploadSession(fingerprint);
       }
       throw err;
     }
@@ -615,32 +1100,37 @@ export class FilesStore {
         continue;
       }
 
-      const formData = new FormData();
-      formData.append('upload', file);
-      if (destFolderId !== null) {
-        formData.append('folder_id', destFolderId);
-      }
+      const reportFileProgress = (loaded: number, total?: number) => {
+        const fileTotal = file.size > 0 ? file.size : (total ?? 0);
+        const clampedLoaded =
+          fileTotal > 0 ? Math.min(loaded, fileTotal) : loaded;
+        runInAction(() => {
+          if (this.uploadProgress?.phase === 'files') {
+            this.uploadProgress = {
+              ...this.uploadProgress,
+              currentFileLoaded: clampedLoaded,
+              currentFileTotal: fileTotal,
+            };
+          }
+        });
+      };
 
       try {
-        await apiClient.request('/files', {
-          method: 'POST',
-          body: formData,
-          isMultipart: true,
-          onUploadProgress: (loaded, total) => {
-            const fileTotal = file.size > 0 ? file.size : (total ?? 0);
-            const clampedLoaded =
-              fileTotal > 0 ? Math.min(loaded, fileTotal) : loaded;
-            runInAction(() => {
-              if (this.uploadProgress?.phase === 'files') {
-                this.uploadProgress = {
-                  ...this.uploadProgress,
-                  currentFileLoaded: clampedLoaded,
-                  currentFileTotal: fileTotal,
-                };
-              }
-            });
-          },
-        });
+        if (file.size > CHUNKED_UPLOAD_THRESHOLD_BYTES) {
+          await this.uploadFileChunked(file, destFolderId, reportFileProgress);
+        } else {
+          const formData = new FormData();
+          formData.append('upload', file);
+          if (destFolderId !== null) {
+            formData.append('folder_id', destFolderId);
+          }
+          await apiClient.request('/files', {
+            method: 'POST',
+            body: formData,
+            isMultipart: true,
+            onUploadProgress: reportFileProgress,
+          });
+        }
         filesSucceeded += 1;
       } catch (err) {
         if (err instanceof ApiError) {

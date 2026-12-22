@@ -72,3 +72,30 @@ export interface ActivityFilters {
   from: string;
   to: string;
 }
+
+export interface ChunkedUploadInitResponse {
+  upload_id: string;
+  chunk_size: number;
+  total_chunks: number;
+  uploaded_chunks?: number[];
+  expires_at?: string;
+}
+
+export interface ChunkedUploadStatusResponse {
+  upload_id: string;
+  status: 'in_progress' | 'completed' | 'cancelled' | 'expired';
+  filename?: string;
+  size_bytes?: number;
+  folder_id?: number | string | null;
+  chunk_size: number;
+  total_chunks: number;
+  uploaded_chunks: number[];
+  expires_at?: string;
+}
+
+export interface ChunkUploadResponse {
+  chunk_index: number;
+  size_bytes: number;
+  uploaded_count: number;
+  total_chunks: number;
+}

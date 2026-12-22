@@ -26,8 +26,9 @@ export interface AuthSessionDelegate {
 }
 
 export interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
+  headers?: Record<string, string>;
   isMultipart?: boolean;
   responseType?: "json" | "blob" | "void";
   skipAuthRefresh?: boolean;
@@ -85,14 +86,20 @@ export class ApiClient {
     const activeClient = options.client ?? req;
     const sameOrigin = isSafeSameOriginPath(path, activeClient);
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = {
+      ...(options.headers ?? {}),
+    };
     const accessToken = sameOrigin
       ? (this.delegate?.getAccessToken() ?? options.authTokenOverride ?? null)
       : null;
     if (accessToken) {
       headers.Authorization = `Bearer ${accessToken}`;
     }
-    if (options.body !== undefined && !options.isMultipart) {
+    if (
+      options.body !== undefined &&
+      !options.isMultipart &&
+      !headers["Content-Type"]
+    ) {
       headers["Content-Type"] = "application/json";
     }
 

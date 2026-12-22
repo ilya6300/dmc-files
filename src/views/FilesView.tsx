@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
 import {
   Check,
+  ClipboardPaste,
   Download,
   Eye,
   FileText,
@@ -10,8 +11,10 @@ import {
   FolderPlus,
   Loader2,
   Minus,
+  PanelLeftOpen,
   Pencil,
   RefreshCw,
+  Scissors,
   Search,
   Trash2,
   X,
@@ -37,7 +40,9 @@ import {
 } from '@dmc-ui';
 import type { DropdownMenuItem, SelectOption, TableColumn } from '@dmc-ui';
 import { useStores } from '../stores/RootStore';
+import type { ClipboardItem } from '../stores/FilesStore';
 import type { FileItem, FolderItem } from '../types/api';
+import { FolderTreePanel } from '../components/files/FolderTreePanel';
 import type { UploadTreePayload } from '../utils/folderUpload';
 import {
   formatBytes,
@@ -61,6 +66,9 @@ export const FilesView: React.FC = observer(() => {
   const [deleteTarget, setDeleteTarget] = useState<DirectoryRow | null>(null);
   const [previewTarget, setPreviewTarget] = useState<FileItem | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [treeOpen, setTreeOpen] = useState(true);
+  const [draggedItems, setDraggedItems] = useState<ClipboardItem[]>([]);
+  const [tableDropFolderId, setTableDropFolderId] = useState<string | null>(null);
 
   useEffect(() => {
     void filesStore.loadDirectory(filesStore.currentFolderId);
@@ -196,6 +204,118 @@ export const FilesView: React.FC = observer(() => {
     },
     [filesStore, pushToast],
   );
+
+  const rowToClipboardItem = useCallback(
+    (row: DirectoryRow): ClipboardItem => ({
+      kind: row.kind,
+      id: row.item.id,
+      name: row.item.name,
+      sourceFolderId: filesStore.currentFolderId,
+    }),
+    [filesStore.currentFolderId],
+  );
+
+  const reportMoveResult = useCallback(
+    (result: { moved: number; skipped: number; errors: string[] }) => {
+      if (result.moved > 0) {
+        pushToast({
+          variant: 'success',
+          title: `Перемещено объектов: ${result.moved}`,
+          description:
+            result.skipped > 0 ? `Пропущено (уже в этой папке): ${result.skipped}` : undefined,
+        });
+      } else if (result.skipped > 0 && result.errors.length === 0) {
+        pushToast({
+          variant: 'info',
+          title: 'Объекты уже находятся в выбранной папке',
+        });
+      }
+      for (const msg of result.errors.slice(0, 5)) {
+        pushToast({
+          variant: 'error',
+          title: 'Не удалось переместить',
+          description: msg,
+        });
+      }
+    },
+    [pushToast],
+  );
+
+  const handleCutRows = useCallback(
+    (targetRows: DirectoryRow[]) => {
+      if (!canWrite || targetRows.length === 0) return;
+      const items = targetRows.map(rowToClipboardItem);
+      filesStore.setClipboard(items);
+      pushToast({
+        variant: 'info',
+        title: `Вырезано объектов: ${items.length}`,
+        description: 'Откройте целевую папку и нажмите «Вставить сюда» или Ctrl+V.',
+      });
+    },
+    [canWrite, filesStore, pushToast, rowToClipboardItem],
+  );
+
+  const handlePasteHere = useCallback(async () => {
+    if (!canWrite || filesStore.clipboard.length === 0 || filesStore.mutating) return;
+    const itemsToMove = [...filesStore.clipboard];
+    const result = await filesStore.moveItems(itemsToMove, filesStore.currentFolderId);
+    if (result.moved > 0 || result.errors.length === 0) {
+      filesStore.clearClipboard();
+    }
+    reportMoveResult(result);
+  }, [canWrite, filesStore, reportMoveResult]);
+
+  const handleDropItemsOnFolder = useCallback(
+    async (targetFolderId: string | null) => {
+      if (!canWrite || draggedItems.length === 0) return;
+      const itemsToMove = [...draggedItems];
+      setDraggedItems([]);
+      setTableDropFolderId(null);
+      const result = await filesStore.moveItems(itemsToMove, targetFolderId);
+      if (result.moved > 0) {
+        setSelectedKeys(new Set());
+      }
+      reportMoveResult(result);
+    },
+    [canWrite, draggedItems, filesStore, reportMoveResult],
+  );
+
+  useEffect(() => {
+    if (!canWrite) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (createOpen || renameTarget || moveTarget || deleteTarget || previewTarget) {
+        return;
+      }
+      const isMod = e.ctrlKey || e.metaKey;
+      if (!isMod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'x' && visibleSelectedRows.length > 0) {
+        e.preventDefault();
+        handleCutRows(visibleSelectedRows);
+      } else if (key === 'v' && filesStore.clipboard.length > 0) {
+        e.preventDefault();
+        void handlePasteHere();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    canWrite,
+    createOpen,
+    deleteTarget,
+    filesStore.clipboard.length,
+    handleCutRows,
+    handlePasteHere,
+    moveTarget,
+    previewTarget,
+    renameTarget,
+    visibleSelectedRows,
+  ]);
 
   const openMoveDialog = useCallback(
     (row: DirectoryRow) => {
@@ -452,6 +572,12 @@ export const FilesView: React.FC = observer(() => {
                   onClick: () => setRenameTarget(row),
                 },
                 {
+                  key: 'cut',
+                  label: 'Вырезать',
+                  icon: <Scissors className="w-3.5 h-3.5" />,
+                  onClick: () => handleCutRows([row]),
+                },
+                {
                   key: 'move',
                   label: 'Переместить',
                   icon: <FolderInput className="w-3.5 h-3.5" />,
@@ -521,6 +647,7 @@ export const FilesView: React.FC = observer(() => {
       filesStore.downloadingArchive,
       filesStore.downloadingId,
       filesStore.loading,
+      handleCutRows,
       handleDownload,
       handleDownloadFolder,
       openMoveDialog,
@@ -594,125 +721,259 @@ export const FilesView: React.FC = observer(() => {
         />
       ) : null}
 
-      <Surface>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 bg-[var(--dmc-color-surface)]">
-          <div className="flex flex-col gap-1 min-w-0">
-            <Breadcrumbs
-              items={breadcrumbItems}
-              onNavigate={(idx) => void filesStore.navigateToBreadcrumb(idx)}
-            />
-            <div className="flex items-center gap-2 px-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
-              <span>Папок: {filesStore.folders.length}</span>
-              <span aria-hidden="true">·</span>
-              <span>Файлов: {filesStore.files.length}</span>
-            </div>
-          </div>
+      <div className="flex items-start gap-4 min-w-0">
+        {treeOpen ? (
+          <FolderTreePanel
+            canWrite={canWrite}
+            onCollapse={() => setTreeOpen(false)}
+            onDropItems={(targetFolderId) => void handleDropItemsOnFolder(targetFolderId)}
+            isDraggingInternal={draggedItems.length > 0}
+          />
+        ) : null}
 
-          <div className="w-full sm:w-64 shrink-0">
-            <Input
-              inputSize="sm"
-              placeholder="Поиск в текущей папке…"
-              value={filesStore.searchQuery}
-              onChange={(e) => filesStore.setSearchQuery(e.target.value)}
-              leftIcon={<Search className="w-3.5 h-3.5" />}
+        <div className="flex-1 min-w-0">
+          <Surface>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 bg-[var(--dmc-color-surface)]">
+              <div className="flex items-start gap-2 min-w-0">
+                {!treeOpen ? (
+                  <div className="hidden lg:block shrink-0 mt-0.5">
+                    <IconButton
+                      label="Показать дерево папок"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setTreeOpen(true)}
+                    >
+                      <PanelLeftOpen className="w-4 h-4" />
+                    </IconButton>
+                  </div>
+                ) : null}
+                <div className="flex flex-col gap-1 min-w-0">
+                  <Breadcrumbs
+                    items={breadcrumbItems}
+                    onNavigate={(idx) => void filesStore.navigateToBreadcrumb(idx)}
+                  />
+                  <div className="flex items-center gap-2 px-2 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
+                    <span>Папок: {filesStore.folders.length}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Файлов: {filesStore.files.length}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="w-full sm:w-64 shrink-0">
+                <Input
+                  inputSize="sm"
+                  placeholder="Поиск в текущей папке…"
+                  value={filesStore.searchQuery}
+                  onChange={(e) => filesStore.setSearchQuery(e.target.value)}
+                  leftIcon={<Search className="w-3.5 h-3.5" />}
+                />
+              </div>
+            </div>
+
+            <Divider />
+
+            {canWrite && filesStore.clipboard.length > 0 ? (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3 bg-[#2196f3]/10 border-l-2 border-[#2196f3]">
+                  <div className="flex items-center flex-wrap gap-2 text-[13px] text-[var(--dmc-color-text-primary)] tabular-nums">
+                    <Scissors className="w-4 h-4 text-[#2196f3] shrink-0" />
+                    <span className="font-semibold">
+                      Вырезано: {filesStore.clipboard.length}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--dmc-color-text-secondary)]">
+                      ·
+                    </span>
+                    <span className="text-xs text-[var(--dmc-color-text-secondary)]">
+                      Откройте нужную папку и нажмите «Вставить сюда» (или Ctrl+V)
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leftIcon={<X className="w-3.5 h-3.5" />}
+                      onClick={() => filesStore.clearClipboard()}
+                      disabled={filesStore.mutating}
+                    >
+                      Отмена
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<ClipboardPaste className="w-4 h-4" />}
+                      loading={filesStore.mutating}
+                      onClick={() => void handlePasteHere()}
+                    >
+                      Вставить сюда
+                    </Button>
+                  </div>
+                </div>
+                <Divider />
+              </>
+            ) : null}
+
+            {visibleSelectedRows.length > 0 ? (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3 bg-[var(--dmc-color-focus-bg)]">
+                  <div className="flex items-center flex-wrap gap-2 text-[13px] text-[var(--dmc-color-text-primary)] tabular-nums">
+                    <span className="font-semibold">
+                      Выбрано: {visibleSelectedRows.length}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--dmc-color-text-secondary)]">
+                      ·
+                    </span>
+                    <span className="text-xs text-[var(--dmc-color-text-secondary)]">
+                      Папок:{' '}
+                      {visibleSelectedRows.filter((r) => r.kind === 'folder').length}
+                      {' · '}Файлов:{' '}
+                      {visibleSelectedRows.filter((r) => r.kind === 'file').length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center flex-wrap gap-2 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leftIcon={<X className="w-3.5 h-3.5" />}
+                      onClick={() => setSelectedKeys(new Set())}
+                      disabled={filesStore.downloadingArchive}
+                    >
+                      Снять выделение
+                    </Button>
+                    {canWrite ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<Scissors className="w-3.5 h-3.5" />}
+                        onClick={() => handleCutRows(visibleSelectedRows)}
+                        disabled={filesStore.mutating}
+                      >
+                        Вырезать
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<Download className="w-4 h-4" />}
+                      loading={filesStore.downloadingArchive}
+                      onClick={() => void handleBulkDownload()}
+                    >
+                      {visibleSelectedRows.length === 1 &&
+                      visibleSelectedRows[0].kind === 'file'
+                        ? 'Скачать файл'
+                        : 'Скачать выбранное (ZIP)'}
+                    </Button>
+                  </div>
+                </div>
+                <Divider />
+              </>
+            ) : null}
+
+            {filesStore.downloadProgress ? (
+              <>
+                <DownloadProgressBar
+                  progress={filesStore.downloadProgress}
+                  onCancel={() => filesStore.cancelArchiveDownload()}
+                />
+                <Divider />
+              </>
+            ) : null}
+
+            <Table
+              columns={columns}
+              data={rows}
+              rowKey={(row) => row.id}
+              loading={filesStore.loading}
+              isRowSelected={(row) => selectedKeys.has(row.id)}
+              getRowProps={(row) => {
+                const isCut = filesStore.isInClipboard(row.kind, row.item.id);
+                const isDropTarget =
+                  row.kind === 'folder' && tableDropFolderId === row.item.id;
+                const className = [
+                  isCut ? 'opacity-50' : '',
+                  isDropTarget ? 'bg-[#2196f3]/20 ring-1 ring-inset ring-[#2196f3]/70' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                if (!canWrite) {
+                  return className ? { className } : {};
+                }
+
+                return {
+                  draggable: true,
+                  className,
+                  onDragStart: (e) => {
+                    const itemsToDrag = selectedKeys.has(row.id)
+                      ? visibleSelectedRows.map(rowToClipboardItem)
+                      : [rowToClipboardItem(row)];
+                    setDraggedItems(itemsToDrag);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', itemsToDrag.map((i) => i.name).join(', '));
+                  },
+                  onDragEnd: () => {
+                    setDraggedItems([]);
+                    setTableDropFolderId(null);
+                  },
+                  ...(row.kind === 'folder'
+                    ? {
+                        onDragOver: (e: React.DragEvent<HTMLTableRowElement>) => {
+                          if (draggedItems.length === 0) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (tableDropFolderId !== row.item.id) {
+                            setTableDropFolderId(row.item.id);
+                          }
+                        },
+                        onDragLeave: () => {
+                          if (tableDropFolderId === row.item.id) {
+                            setTableDropFolderId(null);
+                          }
+                        },
+                        onDrop: (e: React.DragEvent<HTMLTableRowElement>) => {
+                          if (draggedItems.length === 0) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleDropItemsOnFolder(row.item.id);
+                        },
+                      }
+                    : {}),
+                };
+              }}
+              emptyState={
+                <EmptyState
+                  icon={<Folder className="w-5 h-5" />}
+                  title={
+                    filesStore.searchQuery.trim()
+                      ? 'Ничего не найдено'
+                      : 'В этой папке пока нет файлов и подпапок'
+                  }
+                  description={
+                    filesStore.searchQuery.trim()
+                      ? 'Измените поисковый запрос или очистите фильтр.'
+                      : canWrite
+                        ? 'Создайте папку или перетащите файлы и целые папки в область загрузки выше.'
+                        : 'Файлы появятся здесь после загрузки ответственными сотрудниками.'
+                  }
+                  action={
+                    filesStore.searchQuery.trim() ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => filesStore.setSearchQuery('')}
+                      >
+                        Сбросить поиск
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              }
             />
-          </div>
+          </Surface>
         </div>
-
-        <Divider />
-
-        {visibleSelectedRows.length > 0 ? (
-          <>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3 bg-[var(--dmc-color-focus-bg)]">
-              <div className="flex items-center flex-wrap gap-2 text-[13px] text-[var(--dmc-color-text-primary)] tabular-nums">
-                <span className="font-semibold">
-                  Выбрано: {visibleSelectedRows.length}
-                </span>
-                <span aria-hidden="true" className="text-[var(--dmc-color-text-secondary)]">
-                  ·
-                </span>
-                <span className="text-xs text-[var(--dmc-color-text-secondary)]">
-                  Папок:{' '}
-                  {visibleSelectedRows.filter((r) => r.kind === 'folder').length}
-                  {' · '}Файлов:{' '}
-                  {visibleSelectedRows.filter((r) => r.kind === 'file').length}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leftIcon={<X className="w-3.5 h-3.5" />}
-                  onClick={() => setSelectedKeys(new Set())}
-                  disabled={filesStore.downloadingArchive}
-                >
-                  Снять выделение
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  leftIcon={<Download className="w-4 h-4" />}
-                  loading={filesStore.downloadingArchive}
-                  onClick={() => void handleBulkDownload()}
-                >
-                  {visibleSelectedRows.length === 1 &&
-                  visibleSelectedRows[0].kind === 'file'
-                    ? 'Скачать файл'
-                    : 'Скачать выбранное (ZIP)'}
-                </Button>
-              </div>
-            </div>
-            <Divider />
-          </>
-        ) : null}
-
-        {filesStore.downloadProgress ? (
-          <>
-            <DownloadProgressBar
-              progress={filesStore.downloadProgress}
-              onCancel={() => filesStore.cancelArchiveDownload()}
-            />
-            <Divider />
-          </>
-        ) : null}
-
-        <Table
-          columns={columns}
-          data={rows}
-          rowKey={(row) => row.id}
-          loading={filesStore.loading}
-          isRowSelected={(row) => selectedKeys.has(row.id)}
-          emptyState={
-            <EmptyState
-              icon={<Folder className="w-5 h-5" />}
-              title={
-                filesStore.searchQuery.trim()
-                  ? 'Ничего не найдено'
-                  : 'В этой папке пока нет файлов и подпапок'
-              }
-              description={
-                filesStore.searchQuery.trim()
-                  ? 'Измените поисковый запрос или очистите фильтр.'
-                  : canWrite
-                    ? 'Создайте папку или перетащите файлы и целые папки в область загрузки выше.'
-                    : 'Файлы появятся здесь после загрузки ответственными сотрудниками.'
-              }
-              action={
-                filesStore.searchQuery.trim() ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => filesStore.setSearchQuery('')}
-                  >
-                    Сбросить поиск
-                  </Button>
-                ) : undefined
-              }
-            />
-          }
-        />
-      </Surface>
+      </div>
 
       <CreateFolderModal
         open={createOpen}
