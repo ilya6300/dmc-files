@@ -99,3 +99,8 @@ export interface ChunkUploadResponse {
   uploaded_count: number;
   total_chunks: number;
 }
+
+export interface DownloadLinkResponse {
+  url: string;
+  expires_at?: string;
+}

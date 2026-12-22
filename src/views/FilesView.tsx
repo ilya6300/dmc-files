@@ -47,6 +47,7 @@ import type { UploadTreePayload } from '../utils/folderUpload';
 import {
   formatBytes,
   formatDateTime,
+  formatEta,
   getFileFormatLabel,
   getPreviewKind,
 } from '../utils/format';
@@ -1263,18 +1264,42 @@ const DownloadProgressBar: React.FC<{
   progress: NonNullable<ReturnType<typeof useStores>['filesStore']['downloadProgress']>;
   onCancel: () => void;
 }> = ({ progress, onCancel }) => {
-  const ratio =
-    progress.total > 0
+  const isByteProgress = progress.loadedBytes !== undefined;
+  const loadedBytes = progress.loadedBytes ?? 0;
+  const totalBytes = progress.totalBytes ?? 0;
+
+  const ratio = isByteProgress
+    ? totalBytes > 0
+      ? Math.min(1, Math.max(0, loadedBytes / totalBytes))
+      : 0
+    : progress.total > 0
       ? Math.min(1, Math.max(0, progress.completed / progress.total))
       : 0;
   const percent = Math.round(ratio * 100);
 
-  const phaseText =
-    progress.phase === 'scanning'
+  const phaseText = isByteProgress
+    ? 'Скачивание файла'
+    : progress.phase === 'scanning'
       ? `Подготовка архива · ${progress.label}`
       : progress.phase === 'packing'
         ? `Упаковка ZIP · ${progress.currentName}`
         : `Скачивание файлов (${progress.completed} / ${progress.total})`;
+
+  const byteStatsText = isByteProgress
+    ? totalBytes > 0
+      ? `${formatBytes(loadedBytes)} / ${formatBytes(totalBytes)}`
+      : formatBytes(loadedBytes)
+    : null;
+
+  const speedText =
+    isByteProgress && progress.speedBps && progress.speedBps > 0
+      ? `${formatBytes(progress.speedBps)}/с`
+      : null;
+
+  const etaText =
+    isByteProgress && progress.etaSeconds !== undefined && totalBytes > 0
+      ? `осталось ${formatEta(progress.etaSeconds)}`
+      : null;
 
   return (
     <div
@@ -1305,8 +1330,23 @@ const DownloadProgressBar: React.FC<{
           ) : null}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          {progress.total > 0 ? (
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap justify-end">
+          {byteStatsText ? (
+            <span className="font-mono text-[12px] text-[var(--dmc-color-text-primary)] tabular-nums whitespace-nowrap">
+              {byteStatsText}
+            </span>
+          ) : null}
+          {speedText ? (
+            <span className="font-mono text-[12px] text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
+              {speedText}
+            </span>
+          ) : null}
+          {etaText ? (
+            <span className="font-mono text-[12px] text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
+              {etaText}
+            </span>
+          ) : null}
+          {(isByteProgress ? totalBytes > 0 : progress.total > 0) ? (
             <span className="font-mono text-[12px] text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
               {percent}%
             </span>
@@ -1320,11 +1360,11 @@ const DownloadProgressBar: React.FC<{
       <div
         role="progressbar"
         aria-valuemin={0}
-        aria-valuemax={progress.total || 100}
-        aria-valuenow={progress.completed}
+        aria-valuemax={(isByteProgress ? totalBytes : progress.total) || 100}
+        aria-valuenow={isByteProgress ? loadedBytes : progress.completed}
         className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--dmc-color-border)]"
       >
-        {progress.total > 0 ? (
+        {(isByteProgress ? totalBytes > 0 : progress.total > 0) ? (
           <div
             className="h-full w-full origin-left rounded-full bg-[#2196f3] transition-transform duration-150 ease-out"
             style={{ transform: `scaleX(${ratio})` }}

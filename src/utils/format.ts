@@ -13,6 +13,28 @@ export function formatBytes(bytes?: number): string {
   return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unitIdx]}`;
 }
 
+export function formatEta(seconds?: number): string {
+  if (
+    seconds === undefined ||
+    seconds === null ||
+    !Number.isFinite(seconds) ||
+    seconds < 0
+  ) {
+    return '—';
+  }
+  const rounded = Math.ceil(seconds);
+  if (rounded < 60) {
+    return `~${rounded} с`;
+  }
+  const hours = Math.floor(rounded / 3600);
+  const minutes = Math.floor((rounded % 3600) / 60);
+  const secs = rounded % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `~${hours} ч ${minutes} мин` : `~${hours} ч`;
+  }
+  return secs > 0 ? `~${minutes} мин ${secs} с` : `~${minutes} мин`;
+}
+
 export function formatDateTime(iso?: string): string {
   if (!iso) return '—';
   const date = new Date(iso);

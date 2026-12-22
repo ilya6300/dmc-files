@@ -1,10 +1,12 @@
 import JSZip from 'jszip';
 import { makeAutoObservable, runInAction } from 'mobx';
 import { ApiError, apiClient } from '../api/client';
+import config from '../config.json';
 import type {
   ChunkedUploadInitResponse,
   ChunkedUploadStatusResponse,
   ChunkUploadResponse,
+  DownloadLinkResponse,
   FileItem,
   FolderBreadcrumb,
   FolderItem,
@@ -78,7 +80,30 @@ export interface DownloadProgressState {
   completed: number;
   total: number;
   currentName: string;
+  loadedBytes?: number;
+  totalBytes?: number;
+  speedBps?: number;
+  etaSeconds?: number;
 }
+
+const BLOB_STREAM_FALLBACK_LIMIT_BYTES = 150 * 1024 * 1024; // 150 MB
+const PROGRESS_THROTTLE_MS = 200;
+
+interface SaveFileWritable {
+  write: (data: Uint8Array) => Promise<void>;
+  close: () => Promise<void>;
+  abort?: () => Promise<void>;
+}
+
+interface SaveFileHandle {
+  createWritable: () => Promise<SaveFileWritable>;
+}
+
+type WindowWithSavePicker = Window & {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+  }) => Promise<SaveFileHandle>;
+};
 
 export interface ArchiveDownloadResult {
   error: string | null;
@@ -213,6 +238,20 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+}
+
+function triggerDirectDownload(url: string, filename: string): void {
+  const parsed = new URL(url, config.SUB_API_BASE_URL);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Получена некорректная ссылка на скачивание.');
+  }
+  const anchor = document.createElement('a');
+  anchor.href = parsed.toString();
+  anchor.download = filename;
+  anchor.rel = 'noopener noreferrer';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
 }
 
 export interface ClipboardItem {
@@ -1305,27 +1344,186 @@ export class FilesStore {
   }
 
   async downloadFile(file: FileItem): Promise<string | null> {
+    const safeFilename = sanitizeArchiveSegment(file.name, 'download');
+    const knownSize = file.size ?? file.size_bytes;
+
+    // 1. Try File System Access API (Chrome/Edge) immediately inside user gesture
+    //    so large files stream directly to disk with zero RAM buffering.
+    let saveHandle: SaveFileHandle | null = null;
+    const picker = (window as WindowWithSavePicker).showSaveFilePicker;
+    if (typeof picker === 'function') {
+      try {
+        saveHandle = await picker({ suggestedName: safeFilename });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return null;
+        }
+        // NotAllowedError / SecurityError / unsupported context -> fall back below
+        saveHandle = null;
+      }
+    }
+
+    const controller = new AbortController();
+    this.downloadAbortController?.abort();
+    this.downloadAbortController = controller;
+
     runInAction(() => {
       this.downloadingId = file.id;
     });
 
+    let writable: SaveFileWritable | null = null;
+    let resolvedUrl: string | null = null;
+
     try {
-      const blob = await apiClient.request<Blob>(
-        `/files/${encodeURIComponent(file.id)}/content`,
+      const link = await apiClient.request<DownloadLinkResponse>(
+        `/files/${encodeURIComponent(file.id)}/download-link`,
         {
-          method: 'GET',
-          responseType: 'blob',
+          method: 'POST',
+          signal: controller.signal,
         },
       );
 
-      const safeFilename = sanitizeArchiveSegment(file.name, 'download');
-      triggerBlobDownload(blob, safeFilename);
+      if (!link?.url || typeof link.url !== 'string') {
+        return 'Сервер не вернул ссылку на скачивание.';
+      }
+
+      const parsed = new URL(link.url, config.SUB_API_BASE_URL);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return 'Получена некорректная ссылка на скачивание.';
+      }
+      resolvedUrl = parsed.toString();
+
+      const canStreamToBlob =
+        !saveHandle &&
+        knownSize !== undefined &&
+        knownSize <= BLOB_STREAM_FALLBACK_LIMIT_BYTES;
+
+      if (!saveHandle && !canStreamToBlob) {
+        triggerDirectDownload(resolvedUrl, safeFilename);
+        return null;
+      }
+
+      let response: Response;
+      try {
+        response = await fetch(resolvedUrl, { signal: controller.signal });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
+        // Typically CORS missing on direct download URL -> fall back to browser link
+        triggerDirectDownload(resolvedUrl, safeFilename);
+        return null;
+      }
+
+      if (!response.ok) {
+        return `Не удалось скачать файл (HTTP ${response.status}).`;
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        triggerDirectDownload(resolvedUrl, safeFilename);
+        return null;
+      }
+
+      const headerLength = Number(response.headers.get('content-length') ?? '');
+      const totalBytes =
+        Number.isFinite(headerLength) && headerLength > 0
+          ? headerLength
+          : knownSize !== undefined && knownSize > 0
+            ? knownSize
+            : 0;
+
+      if (saveHandle) {
+        writable = await saveHandle.createWritable();
+      }
+
+      const blobChunks: BlobPart[] = [];
+      let loadedBytes = 0;
+      const startedAt = performance.now();
+      let lastReportAt = 0;
+      let smoothedSpeed = 0;
+
+      const publishProgress = (force = false) => {
+        const now = performance.now();
+        if (!force && now - lastReportAt < PROGRESS_THROTTLE_MS) return;
+        lastReportAt = now;
+
+        const elapsedSec = Math.max(0.001, (now - startedAt) / 1000);
+        const instantSpeed = loadedBytes / elapsedSec;
+        smoothedSpeed =
+          smoothedSpeed > 0
+            ? smoothedSpeed * 0.7 + instantSpeed * 0.3
+            : instantSpeed;
+        const etaSeconds =
+          totalBytes > 0 && smoothedSpeed > 0
+            ? Math.max(0, (totalBytes - loadedBytes) / smoothedSpeed)
+            : undefined;
+
+        runInAction(() => {
+          this.downloadProgress = {
+            phase: 'downloading',
+            label: safeFilename,
+            completed: loadedBytes,
+            total: totalBytes,
+            currentName: safeFilename,
+            loadedBytes,
+            totalBytes: totalBytes > 0 ? totalBytes : undefined,
+            speedBps: smoothedSpeed > 0 ? smoothedSpeed : undefined,
+            etaSeconds,
+          };
+        });
+      };
+
+      publishProgress(true);
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+
+        if (writable) {
+          await writable.write(value);
+        } else {
+          blobChunks.push(value);
+        }
+        loadedBytes += value.byteLength;
+        publishProgress(false);
+      }
+
+      if (writable) {
+        await writable.close();
+        writable = null;
+      } else {
+        const contentType =
+          response.headers.get('content-type') ||
+          file.mime_type ||
+          'application/octet-stream';
+        const blob = new Blob(blobChunks, { type: contentType });
+        triggerBlobDownload(blob, safeFilename);
+      }
+
+      publishProgress(true);
       return null;
     } catch (err) {
+      if (writable?.abort) {
+        try {
+          await writable.abort();
+        } catch {
+          // Ignore abort errors
+        }
+        writable = null;
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return null;
+      }
       return err instanceof Error ? err.message : 'Не удалось скачать файл.';
     } finally {
+      if (this.downloadAbortController === controller) {
+        this.downloadAbortController = null;
+      }
       runInAction(() => {
         this.downloadingId = null;
+        this.downloadProgress = null;
       });
     }
   }
