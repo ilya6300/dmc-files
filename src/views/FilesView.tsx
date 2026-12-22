@@ -294,10 +294,12 @@ export const FilesView: React.FC = observer(() => {
       const isMod = e.ctrlKey || e.metaKey;
       if (!isMod) return;
       const key = e.key.toLowerCase();
-      if (key === 'x' && visibleSelectedRows.length > 0) {
+      const isCut = e.code === 'KeyX' || key === 'x' || key === 'ч';
+      const isPaste = e.code === 'KeyV' || key === 'v' || key === 'м';
+      if (isCut && visibleSelectedRows.length > 0) {
         e.preventDefault();
         handleCutRows(visibleSelectedRows);
-      } else if (key === 'v' && filesStore.clipboard.length > 0) {
+      } else if (isPaste && filesStore.clipboard.length > 0) {
         e.preventDefault();
         void handlePasteHere();
       }
@@ -520,7 +522,7 @@ export const FilesView: React.FC = observer(() => {
       {
         key: 'format',
         header: 'Формат',
-        width: '110px',
+        width: '84px',
         render: (row) => (
           <span
             className="font-mono text-xs text-[var(--dmc-color-text-secondary)] whitespace-nowrap"
@@ -536,7 +538,7 @@ export const FilesView: React.FC = observer(() => {
         key: 'size',
         header: 'Размер',
         align: 'right',
-        width: '120px',
+        width: '96px',
         render: (row) => (
           <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
             {row.kind === 'file' ? formatBytes(row.item.size ?? row.item.size_bytes) : '—'}
@@ -547,7 +549,7 @@ export const FilesView: React.FC = observer(() => {
         key: 'updated',
         header: 'Изменён',
         align: 'right',
-        width: '170px',
+        width: '148px',
         render: (row) => (
           <span className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
             {formatDateTime(row.item.updated_at ?? row.item.created_at)}
@@ -558,7 +560,7 @@ export const FilesView: React.FC = observer(() => {
         key: 'actions',
         header: '',
         align: 'right',
-        width: '136px',
+        width: '124px',
         render: (row) => {
           const isPreviewable =
             row.kind === 'file' &&
@@ -886,6 +888,7 @@ export const FilesView: React.FC = observer(() => {
               data={rows}
               rowKey={(row) => row.id}
               loading={filesStore.loading}
+              fixedLayout
               isRowSelected={(row) => selectedKeys.has(row.id)}
               getRowProps={(row) => {
                 const isCut = filesStore.isInClipboard(row.kind, row.item.id);

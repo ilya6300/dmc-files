@@ -19,6 +19,7 @@ export interface TableProps<T> {
   onRowClick?: (row: T) => void;
   isRowSelected?: (row: T) => boolean;
   getRowProps?: (row: T) => React.HTMLAttributes<HTMLTableRowElement>;
+  fixedLayout?: boolean;
 }
 
 export function Table<T>({
@@ -31,6 +32,7 @@ export function Table<T>({
   onRowClick,
   isRowSelected,
   getRowProps,
+  fixedLayout = false,
 }: TableProps<T>) {
   if (!loading && data.length === 0 && emptyState) {
     return <>{emptyState}</>;
@@ -38,7 +40,9 @@ export function Table<T>({
 
   return (
     <div className="w-full overflow-x-auto">
-      <table className="w-full border-collapse text-left">
+      <table
+        className={`w-full border-collapse text-left ${fixedLayout ? 'table-fixed min-w-[600px]' : ''}`}
+      >
         <thead>
           <tr className="border-b border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)]">
             {columns.map((col) => (
@@ -91,7 +95,7 @@ export function Table<T>({
                       key={col.key}
                       className={`px-4 py-2 text-[14px] text-[var(--dmc-color-text-primary)] ${
                         col.align === 'right' ? 'text-right' : 'text-left'
-                      }`}
+                      } ${fixedLayout ? 'overflow-hidden' : ''}`}
                     >
                       {col.render(row)}
                     </td>
