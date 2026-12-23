@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { observer } from 'mobx-react-lite';
 import { FolderOpen, Newspaper, Shield } from 'lucide-react';
 import { AppShell, AuthProgressModal, ThemeProvider, ToastProvider } from '@dmc-ui';
@@ -8,6 +9,7 @@ import { AdminView } from './views/AdminView';
 import { FilesView } from './views/FilesView';
 import { LoginView } from './views/LoginView';
 import { NewsView } from './views/NewsView';
+import { PublicNewsView } from './views/PublicNewsView';
 
 type SectionKey = 'files' | 'news' | 'admin';
 
@@ -203,11 +205,19 @@ const WorkspaceShell: React.FC = observer(() => {
 });
 
 export default function App() {
+  const routerBasename =
+    (import.meta.env.BASE_URL || '/').replace(/\/+$/, '') || undefined;
+
   return (
     <ThemeProvider>
       <StoreProvider>
         <ToastProvider>
-          <WorkspaceShell />
+          <BrowserRouter basename={routerBasename}>
+            <Routes>
+              <Route path="/news/:id" element={<PublicNewsView />} />
+              <Route path="*" element={<WorkspaceShell />} />
+            </Routes>
+          </BrowserRouter>
         </ToastProvider>
       </StoreProvider>
     </ThemeProvider>

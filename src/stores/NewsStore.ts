@@ -1,4 +1,5 @@
 import { makeAutoObservable, runInAction } from 'mobx';
+import { publicReq } from '../api/api.config';
 import { apiClient } from '../api/client';
 import type { NewsItem } from '../types/api';
 import { extractNewsPlainText, hasValidNewsContent } from '../utils/newsBlocks';
@@ -31,27 +32,39 @@ function normalizeNewsList(raw: unknown): NewsItem[] {
 export class NewsStore {
   items: NewsItem[] = [];
   selectedArticle: NewsItem | null = null;
+  publicArticle: NewsItem | null = null;
   searchQuery = '';
 
   loading = false;
   loadingDetail = false;
+  publicLoading = false;
   saving = false;
   error: string | null = null;
+  publicError: string | null = null;
 
   private listAbortController: AbortController | null = null;
   private detailAbortController: AbortController | null = null;
+  private publicAbortController: AbortController | null = null;
   private listRequestId = 0;
   private detailRequestId = 0;
+  private publicRequestId = 0;
 
   constructor() {
     makeAutoObservable<
       NewsStore,
-      'listAbortController' | 'detailAbortController' | 'listRequestId' | 'detailRequestId'
+      | 'listAbortController'
+      | 'detailAbortController'
+      | 'publicAbortController'
+      | 'listRequestId'
+      | 'detailRequestId'
+      | 'publicRequestId'
     >(this, {
       listAbortController: false,
       detailAbortController: false,
+      publicAbortController: false,
       listRequestId: false,
       detailRequestId: false,
+      publicRequestId: false,
     });
   }
 
@@ -147,6 +160,44 @@ export class NewsStore {
       runInAction(() => {
         this.loadingDetail = false;
         this.error = err instanceof Error ? err.message : 'Не удалось загрузить новость.';
+      });
+    }
+  }
+
+  async loadPublicArticle(id: string): Promise<void> {
+    this.publicAbortController?.abort();
+    const controller = new AbortController();
+    this.publicAbortController = controller;
+    const reqId = ++this.publicRequestId;
+
+    runInAction(() => {
+      this.publicLoading = true;
+      this.publicError = null;
+      this.publicArticle = null;
+    });
+
+    try {
+      const raw = await apiClient.request<Record<string, unknown>>(
+        `/news/${encodeURIComponent(id)}`,
+        {
+          method: 'GET',
+          client: publicReq,
+          skipAuth: true,
+          skipAuthRefresh: true,
+          signal: controller.signal,
+        },
+      );
+      if (reqId !== this.publicRequestId) return;
+      runInAction(() => {
+        this.publicArticle = normalizeNewsItem(raw);
+        this.publicLoading = false;
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (reqId !== this.publicRequestId) return;
+      runInAction(() => {
+        this.publicLoading = false;
+        this.publicError = err instanceof Error ? err.message : 'Не удалось загрузить новость.';
       });
     }
   }

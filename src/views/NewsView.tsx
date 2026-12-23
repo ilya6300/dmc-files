@@ -94,9 +94,12 @@ export const NewsView: React.FC = observer(() => {
     return null;
   };
 
-  const handleCopyLink = async () => {
+  const handleCopyLink = async (articleId: string) => {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      const basePath = import.meta.env.BASE_URL || '/';
+      const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+      const shareUrl = `${window.location.origin}${normalizedBase}news/${encodeURIComponent(articleId)}`;
+      await navigator.clipboard.writeText(shareUrl);
       pushToast({ variant: 'success', title: 'Ссылка скопирована' });
     } catch {
       pushToast({ variant: 'error', title: 'Не удалось скопировать ссылку' });
@@ -153,7 +156,7 @@ export const NewsView: React.FC = observer(() => {
               label="Скопировать ссылку"
               variant="secondary"
               size="md"
-              onClick={() => void handleCopyLink()}
+              onClick={() => void handleCopyLink(article.id)}
             >
               <Link2 className="w-4 h-4" />
             </IconButton>

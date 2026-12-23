@@ -6,6 +6,10 @@ export const req = axios.create({
   baseURL: config.API_BASE_URL,
 });
 
+export const publicReq = axios.create({
+  baseURL: config.API_BASE_URL,
+});
+
 let getAccessToken: () => string | null = () => null;
 
 export function setAccessTokenProvider(provider: () => string | null): void {

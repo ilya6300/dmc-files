@@ -31,6 +31,7 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   isMultipart?: boolean;
   responseType?: "json" | "blob" | "void";
+  skipAuth?: boolean;
   skipAuthRefresh?: boolean;
   authTokenOverride?: string | null;
   client?: AxiosInstance;
@@ -71,6 +72,7 @@ export class ApiClient {
   ): Promise<T> {
     let attemptedPreRefresh = false;
     if (
+      !options.skipAuth &&
       !options.skipAuthRefresh &&
       !isRetry &&
       this.delegate?.getAccessToken() &&
@@ -89,9 +91,10 @@ export class ApiClient {
     const headers: Record<string, string> = {
       ...(options.headers ?? {}),
     };
-    const accessToken = sameOrigin
-      ? (this.delegate?.getAccessToken() ?? options.authTokenOverride ?? null)
-      : null;
+    const accessToken =
+      !options.skipAuth && sameOrigin
+        ? (this.delegate?.getAccessToken() ?? options.authTokenOverride ?? null)
+        : null;
     if (accessToken) {
       headers.Authorization = `Bearer ${accessToken}`;
     }
@@ -142,6 +145,7 @@ export class ApiClient {
 
       if (
         status === 401 &&
+        !options.skipAuth &&
         !options.skipAuthRefresh &&
         !isRetry &&
         !attemptedPreRefresh &&
@@ -155,7 +159,7 @@ export class ApiClient {
       }
 
       if (status === 401) {
-        if (!options.skipAuthRefresh && this.delegate) {
+        if (!options.skipAuth && !options.skipAuthRefresh && this.delegate) {
           await this.delegate.clearSession();
         }
         throw new ApiError(401, "Требуется авторизация.");
