@@ -7,8 +7,6 @@ export type NewsBlockType =
   | 'quote'
   | 'divider';
 
-export type NewsTag = '' | 'announcement' | 'release' | 'important' | 'guide';
-
 export type NewsImageWidth = 'compact' | 'normal' | 'full';
 export type NewsListStyle = 'bullet' | 'ordered';
 export type NewsCalloutTone = 'info' | 'warning' | 'success';
@@ -69,13 +67,11 @@ export type NewsBlock =
   | NewsDividerBlock;
 
 export interface NewsDocument {
-  tag: NewsTag;
   blocks: NewsBlock[];
 }
 
 interface SerializedNewsBody {
   __dmc_blocks__: number;
-  tag?: unknown;
   blocks: Array<{
     id?: unknown;
     type?: unknown;
@@ -90,50 +86,6 @@ interface SerializedNewsBody {
   }>;
 }
 
-export const NEWS_TAG_OPTIONS: Array<{
-  value: NewsTag;
-  label: string;
-  badgeClass: string;
-}> = [
-  {
-    value: '',
-    label: 'Без тега',
-    badgeClass: '',
-  },
-  {
-    value: 'announcement',
-    label: 'Объявление',
-    badgeClass: 'bg-[#2196f3]/15 text-[#42a5f5] border-[#2196f3]/30',
-  },
-  {
-    value: 'release',
-    label: 'Релиз',
-    badgeClass: 'bg-[#3cab42]/15 text-[#5fd166] border-[#3cab42]/30',
-  },
-  {
-    value: 'important',
-    label: 'Важно',
-    badgeClass: 'bg-[#f0b323]/15 text-[#f6c445] border-[#f0b323]/35',
-  },
-  {
-    value: 'guide',
-    label: 'Инструкция',
-    badgeClass: 'bg-[#9c6ade]/15 text-[#b78ef0] border-[#9c6ade]/30',
-  },
-];
-
-export function getNewsTagMeta(tag?: NewsTag) {
-  if (!tag) return null;
-  return NEWS_TAG_OPTIONS.find((opt) => opt.value === tag) ?? null;
-}
-
-const VALID_TAGS = new Set<NewsTag>([
-  '',
-  'announcement',
-  'release',
-  'important',
-  'guide',
-]);
 const VALID_IMAGE_WIDTHS = new Set<NewsImageWidth>(['compact', 'normal', 'full']);
 const VALID_LIST_STYLES = new Set<NewsListStyle>(['bullet', 'ordered']);
 const VALID_CALLOUT_TONES = new Set<NewsCalloutTone>([
@@ -199,7 +151,7 @@ export function isSafeLinkHref(raw: string): boolean {
 
 export function parseNewsDocument(rawBody: string): NewsDocument {
   const trimmed = rawBody.trim();
-  if (!trimmed) return { tag: '', blocks: [] };
+  if (!trimmed) return { blocks: [] };
 
   if (trimmed.startsWith('{')) {
     try {
@@ -210,11 +162,6 @@ export function parseNewsDocument(rawBody: string): NewsDocument {
         parsed.__dmc_blocks__ === 1 &&
         Array.isArray(parsed.blocks)
       ) {
-        const tag: NewsTag =
-          typeof parsed.tag === 'string' && VALID_TAGS.has(parsed.tag as NewsTag)
-            ? (parsed.tag as NewsTag)
-            : '';
-
         const result: NewsBlock[] = [];
         for (const entry of parsed.blocks) {
           if (!entry || typeof entry !== 'object') continue;
@@ -289,7 +236,7 @@ export function parseNewsDocument(rawBody: string): NewsDocument {
             result.push({ id, type: 'divider' });
           }
         }
-        return { tag, blocks: result };
+        return { blocks: result };
       }
     } catch {
       // Fall back to plain-text representation for legacy articles.
@@ -297,7 +244,6 @@ export function parseNewsDocument(rawBody: string): NewsDocument {
   }
 
   return {
-    tag: '',
     blocks: [
       {
         id: createNewsBlockId(),
@@ -312,7 +258,7 @@ export function parseNewsBody(rawBody: string): NewsBlock[] {
   return parseNewsDocument(rawBody).blocks;
 }
 
-export function serializeNewsBlocks(blocks: NewsBlock[], tag: NewsTag = ''): string {
+export function serializeNewsBlocks(blocks: NewsBlock[]): string {
   const cleaned: NewsBlock[] = [];
 
   for (const block of blocks) {
@@ -383,15 +329,11 @@ export function serializeNewsBlocks(blocks: NewsBlock[], tag: NewsTag = ''): str
 
   const payload: {
     __dmc_blocks__: number;
-    tag?: NewsTag;
     blocks: NewsBlock[];
   } = {
     __dmc_blocks__: 1,
     blocks: cleaned,
   };
-  if (tag) {
-    payload.tag = tag;
-  }
 
   return JSON.stringify(payload);
 }

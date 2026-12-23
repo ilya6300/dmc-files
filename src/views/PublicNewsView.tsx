@@ -4,12 +4,12 @@ import { useParams } from 'react-router-dom';
 import { Calendar, Clock, Newspaper } from 'lucide-react';
 import { Alert, Divider, EmptyState, Surface } from '@dmc-ui';
 import { NewsBlocksRenderer } from '../components/news/NewsBlocksRenderer';
+import { NewsMetaBadges } from '../components/news/NewsMetaBadges';
 import { useStores } from '../stores/RootStore';
 import { formatDateTime } from '../utils/format';
 import {
   estimateReadingTime,
   getAuthorInitials,
-  getNewsTagMeta,
   parseNewsDocument,
 } from '../utils/newsBlocks';
 
@@ -71,7 +71,6 @@ export const PublicNewsView: React.FC = observer(() => {
         ) : (
           (() => {
             const doc = parseNewsDocument(article.body);
-            const tagMeta = getNewsTagMeta(doc.tag);
             const displayDate = safeFormattedDate(article.updated_at ?? article.created_at);
             const isUpdated = Boolean(
               article.updated_at &&
@@ -84,15 +83,11 @@ export const PublicNewsView: React.FC = observer(() => {
             return (
               <Surface padding="lg">
                 <article>
-                  {tagMeta ? (
-                    <div className="mb-3">
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${tagMeta.badgeClass}`}
-                      >
-                        {tagMeta.label}
-                      </span>
-                    </div>
-                  ) : null}
+                  <NewsMetaBadges
+                    tags={article.tags}
+                    version={article.version}
+                    className="mb-3"
+                  />
 
                   <h1 className="font-display text-2xl sm:text-[32px] font-bold text-[var(--dmc-color-text-primary)] leading-[1.2] text-balance">
                     {article.title}

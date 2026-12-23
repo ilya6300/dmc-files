@@ -6,12 +6,14 @@ import {
   Calendar,
   Clock,
   Image as ImageIcon,
-  Link2,
   Newspaper,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  Settings2,
+  Tag,
+  X,
 } from 'lucide-react';
 import {
   Alert,
@@ -21,10 +23,16 @@ import {
   IconButton,
   Input,
   PageHeader,
+  Select,
   Surface,
   useToast,
 } from '@dmc-ui';
 import { NewsBlocksRenderer } from '../components/news/NewsBlocksRenderer';
+import { NewsDictionariesModal } from '../components/news/NewsDictionariesModal';
+import {
+  NewsMetaBadges,
+  getTagButtonClass,
+} from '../components/news/NewsMetaBadges';
 import { useStores } from '../stores/RootStore';
 import type { NewsItem } from '../types/api';
 import { formatDateTime } from '../utils/format';
@@ -33,7 +41,6 @@ import {
   estimateReadingTime,
   extractNewsPlainText,
   getAuthorInitials,
-  getNewsTagMeta,
   parseNewsDocument,
 } from '../utils/newsBlocks';
 import { NewsEditorView } from './NewsEditorView';
@@ -51,18 +58,21 @@ export const NewsView: React.FC = observer(() => {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<NewsItem | null>(null);
+  const [dictionariesOpen, setDictionariesOpen] = useState(false);
 
   useEffect(() => {
-    void newsStore.loadNews();
+    void Promise.all([newsStore.loadDictionaries(), newsStore.loadNews()]);
   }, [newsStore]);
 
   const openCreatePage = () => {
+    void newsStore.loadDictionaries();
     newsStore.clearSelected();
     setEditingArticle(null);
     setEditorOpen(true);
   };
 
   const openEditPage = (article: NewsItem) => {
+    void newsStore.loadDictionaries();
     setEditingArticle(article);
     setEditorOpen(true);
   };
@@ -75,6 +85,8 @@ export const NewsView: React.FC = observer(() => {
   const handleSave = async (payload: {
     title: string;
     body: string;
+    tag_ids: number[];
+    version_id: number;
   }): Promise<string | null> => {
     const isEditing = Boolean(editingArticle);
     const err = editingArticle
@@ -94,16 +106,8 @@ export const NewsView: React.FC = observer(() => {
     return null;
   };
 
-  const handleCopyLink = async (articleId: string) => {
-    try {
-      const basePath = import.meta.env.BASE_URL || '/';
-      const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
-      const shareUrl = `${window.location.origin}${normalizedBase}news/${encodeURIComponent(articleId)}`;
-      await navigator.clipboard.writeText(shareUrl);
-      pushToast({ variant: 'success', title: 'Ссылка скопирована' });
-    } catch {
-      pushToast({ variant: 'error', title: 'Не удалось скопировать ссылку' });
-    }
+  const handleRefresh = () => {
+    void Promise.all([newsStore.loadDictionaries(), newsStore.loadNews()]);
   };
 
   // Dedicated Full-Page Create / Edit View
@@ -111,9 +115,15 @@ export const NewsView: React.FC = observer(() => {
     return (
       <NewsEditorView
         article={editingArticle}
+        tags={newsStore.tags}
+        versions={newsStore.versions}
+        loadingDictionaries={newsStore.loadingDictionaries}
+        savingDictionary={newsStore.savingDictionary}
         saving={newsStore.saving}
         backLabel={newsStore.selectedArticle ? 'Назад к новости' : 'К списку новостей'}
         onCancel={closeEditor}
+        onCreateTag={(name) => newsStore.createTag(name)}
+        onCreateVersion={(name) => newsStore.createVersion(name)}
         onSubmit={handleSave}
       />
     );
@@ -123,7 +133,6 @@ export const NewsView: React.FC = observer(() => {
   if (newsStore.selectedArticle) {
     const article = newsStore.selectedArticle;
     const doc = parseNewsDocument(article.body);
-    const tagMeta = getNewsTagMeta(doc.tag);
     const displayDate = safeFormattedDate(article.updated_at ?? article.created_at);
     const isUpdated = Boolean(
       article.updated_at &&
@@ -151,38 +160,24 @@ export const NewsView: React.FC = observer(() => {
           >
             К списку новостей
           </Button>
-          <div className="flex items-center gap-2">
-            <IconButton
-              label="Скопировать ссылку"
+          {canPublish ? (
+            <Button
               variant="secondary"
-              size="md"
-              onClick={() => void handleCopyLink(article.id)}
+              leftIcon={<Pencil className="w-4 h-4" />}
+              onClick={() => openEditPage(article)}
             >
-              <Link2 className="w-4 h-4" />
-            </IconButton>
-            {canPublish ? (
-              <Button
-                variant="secondary"
-                leftIcon={<Pencil className="w-4 h-4" />}
-                onClick={() => openEditPage(article)}
-              >
-                Редактировать
-              </Button>
-            ) : null}
-          </div>
+              Редактировать
+            </Button>
+          ) : null}
         </div>
 
         <Surface padding="lg">
           <article className="max-w-3xl mx-auto">
-            {tagMeta ? (
-              <div className="mb-3">
-                <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${tagMeta.badgeClass}`}
-                >
-                  {tagMeta.label}
-                </span>
-              </div>
-            ) : null}
+            <NewsMetaBadges
+              tags={article.tags}
+              version={article.version}
+              className="mb-3"
+            />
 
             <h1 className="font-display text-2xl sm:text-[32px] font-bold text-[var(--dmc-color-text-primary)] leading-[1.2] text-balance">
               {article.title}
@@ -275,6 +270,13 @@ export const NewsView: React.FC = observer(() => {
     );
   }
 
+  const availableVersionsForSelect = newsStore.versions.filter(
+    (v) => !newsStore.selectedVersionIds.includes(v.id),
+  );
+  const selectedVersions = newsStore.versions.filter((v) =>
+    newsStore.selectedVersionIds.includes(v.id),
+  );
+
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -286,40 +288,144 @@ export const NewsView: React.FC = observer(() => {
               label="Обновить новости"
               variant="secondary"
               size="md"
-              disabled={newsStore.loading}
-              onClick={() => void newsStore.loadNews()}
+              disabled={newsStore.loading || newsStore.loadingDictionaries}
+              onClick={handleRefresh}
             >
-              <RefreshCw className={`w-4 h-4 ${newsStore.loading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${
+                  newsStore.loading || newsStore.loadingDictionaries ? 'animate-spin' : ''
+                }`}
+              />
             </IconButton>
             {canPublish ? (
-              <Button
-                variant="primary"
-                leftIcon={<Plus className="w-4 h-4" />}
-                onClick={openCreatePage}
-              >
-                Создать новость
-              </Button>
+              <>
+                <Button
+                  variant="secondary"
+                  leftIcon={<Settings2 className="w-4 h-4" />}
+                  onClick={() => {
+                    void newsStore.loadDictionaries();
+                    setDictionariesOpen(true);
+                  }}
+                >
+                  Справочники
+                </Button>
+                <Button
+                  variant="primary"
+                  leftIcon={<Plus className="w-4 h-4" />}
+                  onClick={openCreatePage}
+                >
+                  Создать новость
+                </Button>
+              </>
             ) : null}
           </>
         }
       />
 
       {newsStore.error ? <Alert variant="error" message={newsStore.error} /> : null}
+      {newsStore.dictionaryError ? (
+        <Alert variant="warning" message={newsStore.dictionaryError} />
+      ) : null}
 
       <Surface>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
-          <span className="text-xs font-medium text-[var(--dmc-color-text-secondary)] tabular-nums">
-            Публикаций: {newsStore.filteredItems.length}
-          </span>
-          <div className="w-full sm:w-72">
-            <Input
-              inputSize="sm"
-              placeholder="Поиск по новостям…"
-              value={newsStore.searchQuery}
-              onChange={(e) => newsStore.setSearchQuery(e.target.value)}
-              leftIcon={<Search className="w-3.5 h-3.5" />}
-            />
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-medium text-[var(--dmc-color-text-secondary)] tabular-nums whitespace-nowrap">
+                Публикаций: {newsStore.filteredItems.length}
+              </span>
+              {newsStore.hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={() => newsStore.clearFilters()}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#42a5f5] hover:text-[#2196f3] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <X className="w-3 h-3" />
+                  Сбросить фильтры
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:w-auto">
+              <div className="w-full sm:w-48">
+                <Select
+                  selectSize="sm"
+                  aria-label="Фильтр по версии ПО"
+                  placeholder={
+                    newsStore.selectedVersionIds.length > 0
+                      ? 'Добавить версию…'
+                      : 'Все версии ПО'
+                  }
+                  value=""
+                  disabled={
+                    newsStore.versions.length === 0 ||
+                    availableVersionsForSelect.length === 0
+                  }
+                  onChange={(e) => {
+                    const id = Number(e.target.value);
+                    if (Number.isFinite(id) && id > 0) {
+                      newsStore.toggleVersionFilter(id);
+                    }
+                  }}
+                  options={availableVersionsForSelect.map((v) => ({
+                    value: String(v.id),
+                    label: v.name,
+                  }))}
+                />
+              </div>
+
+              <div className="w-full sm:w-72">
+                <Input
+                  inputSize="sm"
+                  placeholder="Поиск по тексту, тегу или версии…"
+                  value={newsStore.searchQuery}
+                  onChange={(e) => newsStore.setSearchQuery(e.target.value)}
+                  leftIcon={<Search className="w-3.5 h-3.5" />}
+                />
+              </div>
+            </div>
           </div>
+
+          {/* Selected version chips */}
+          {selectedVersions.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--dmc-color-text-secondary)] mr-0.5">
+                Версии:
+              </span>
+              {selectedVersions.map((version) => (
+                <button
+                  key={version.id}
+                  type="button"
+                  onClick={() => newsStore.toggleVersionFilter(version.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#2196f3]/45 bg-[#2196f3]/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#42a5f5] hover:bg-[#2196f3]/25 transition-colors cursor-pointer"
+                >
+                  <Tag className="w-3 h-3 opacity-80" />
+                  <span>{version.name}</span>
+                  <X className="w-3 h-3 ml-0.5 opacity-80" />
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {/* Tag filter toggle buttons */}
+          {newsStore.tags.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {newsStore.tags.map((tag) => {
+                const active = newsStore.selectedTagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => newsStore.toggleTagFilter(tag.id)}
+                    className={getTagButtonClass(active, 'sm')}
+                  >
+                    {tag.name}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
 
         <Divider />
@@ -338,19 +444,27 @@ export const NewsView: React.FC = observer(() => {
           <EmptyState
             icon={<Newspaper className="w-5 h-5" />}
             title={
-              newsStore.searchQuery.trim()
+              newsStore.hasActiveFilters
                 ? 'Публикации не найдены'
                 : 'Новостей пока нет'
             }
             description={
-              newsStore.searchQuery.trim()
-                ? 'Попробуйте изменить текст запроса.'
+              newsStore.hasActiveFilters
+                ? 'Попробуйте изменить фильтры по тегам, версии или поисковый запрос.'
                 : canPublish
                   ? 'Опубликуйте первую корпоративную новость для сотрудников.'
                   : 'Здесь будут появляться объявления и новости компании.'
             }
             action={
-              canPublish && !newsStore.searchQuery.trim() ? (
+              newsStore.hasActiveFilters ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => newsStore.clearFilters()}
+                >
+                  Сбросить фильтры
+                </Button>
+              ) : canPublish ? (
                 <Button variant="primary" size="sm" onClick={openCreatePage}>
                   Создать новость
                 </Button>
@@ -361,7 +475,6 @@ export const NewsView: React.FC = observer(() => {
           <div className="divide-y divide-[var(--dmc-color-border)]">
             {newsStore.filteredItems.map((item) => {
               const doc = parseNewsDocument(item.body);
-              const tagMeta = getNewsTagMeta(doc.tag);
               const excerpt = extractNewsPlainText(item.body);
               const imageCount = countNewsImages(item.body);
               const itemDate = safeFormattedDate(item.updated_at ?? item.created_at);
@@ -377,13 +490,11 @@ export const NewsView: React.FC = observer(() => {
                     className="min-w-0 flex-1 cursor-pointer"
                   >
                     <div className="flex items-center flex-wrap gap-x-3 gap-y-1.5 text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
-                      {tagMeta ? (
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${tagMeta.badgeClass}`}
-                        >
-                          {tagMeta.label}
-                        </span>
-                      ) : null}
+                      <NewsMetaBadges
+                        tags={item.tags}
+                        version={item.version}
+                        size="sm"
+                      />
                       {item.author_name ? <span>{item.author_name}</span> : null}
                       {itemDate ? (
                         <span className="inline-flex items-center gap-1">
@@ -436,6 +547,13 @@ export const NewsView: React.FC = observer(() => {
           </div>
         )}
       </Surface>
+
+      {canPublish ? (
+        <NewsDictionariesModal
+          open={dictionariesOpen}
+          onClose={() => setDictionariesOpen(false)}
+        />
+      ) : null}
     </div>
   );
 });

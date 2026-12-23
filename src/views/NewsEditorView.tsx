@@ -26,6 +26,7 @@ import {
   Plus,
   Quote,
   Replace,
+  Tag,
   Trash2,
   UploadCloud,
   X,
@@ -35,19 +36,20 @@ import {
   Button,
   Divider,
   IconButton,
+  Input,
   SegmentedTabs,
+  Select,
   Surface,
 } from '@dmc-ui';
 import { NewsBlocksRenderer } from '../components/news/NewsBlocksRenderer';
-import type { NewsItem } from '../types/api';
+import { NewsMetaBadges, getTagButtonClass } from '../components/news/NewsMetaBadges';
+import type { NewsItem, NewsTagItem, NewsVersionItem } from '../types/api';
 import { formatDateTime } from '../utils/format';
 import {
-  NEWS_TAG_OPTIONS,
   createEmptyNewsBlock,
   encodeImageFileForNews,
   estimateReadingTime,
   getAuthorInitials,
-  getNewsTagMeta,
   isSafeImageSrc,
   parseNewsDocument,
   serializeNewsBlocks,
@@ -59,16 +61,30 @@ import {
   type NewsImageWidth,
   type NewsListBlock,
   type NewsQuoteBlock,
-  type NewsTag,
 } from '../utils/newsBlocks';
 
 export interface NewsEditorViewProps {
   article: NewsItem | null;
+  tags: NewsTagItem[];
+  versions: NewsVersionItem[];
+  loadingDictionaries?: boolean;
+  savingDictionary?: boolean;
   authorName?: string;
   saving: boolean;
   backLabel?: string;
   onCancel: () => void;
-  onSubmit: (payload: { title: string; body: string }) => Promise<string | null>;
+  onCreateTag: (
+    name: string,
+  ) => Promise<{ item: NewsTagItem | null; error: string | null }>;
+  onCreateVersion: (
+    name: string,
+  ) => Promise<{ item: NewsVersionItem | null; error: string | null }>;
+  onSubmit: (payload: {
+    title: string;
+    body: string;
+    tag_ids: number[];
+    version_id: number;
+  }) => Promise<string | null>;
 }
 
 type EditorTab = 'edit' | 'preview' | 'split';
@@ -107,14 +123,27 @@ function safeDate(iso?: string): string | null {
 
 export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
   article,
+  tags,
+  versions,
+  loadingDictionaries = false,
+  savingDictionary = false,
   authorName,
   saving,
   backLabel = 'К списку новостей',
   onCancel,
+  onCreateTag,
+  onCreateVersion,
   onSubmit,
 }) => {
   const [title, setTitle] = useState('');
-  const [tag, setTag] = useState<NewsTag>('');
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>('');
+  const [addingTag, setAddingTag] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [tagError, setTagError] = useState<string | null>(null);
+  const [addingVersion, setAddingVersion] = useState(false);
+  const [newVersionName, setNewVersionName] = useState('');
+  const [versionError, setVersionError] = useState<string | null>(null);
   const [blocks, setBlocks] = useState<NewsBlock[]>([]);
   const [activeTab, setActiveTab] = useState<EditorTab>('edit');
   const [error, setError] = useState<string | null>(null);
@@ -126,8 +155,15 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
 
   useEffect(() => {
     setTitle(article?.title ?? '');
-    const doc = article ? parseNewsDocument(article.body) : { tag: '' as NewsTag, blocks: [] };
-    setTag(doc.tag);
+    setSelectedTagIds(article?.tags?.map((t) => t.id) ?? []);
+    setSelectedVersionId(article?.version ? String(article.version.id) : '');
+    setAddingTag(false);
+    setNewTagName('');
+    setTagError(null);
+    setAddingVersion(false);
+    setNewVersionName('');
+    setVersionError(null);
+    const doc = article ? parseNewsDocument(article.body) : { blocks: [] };
     setBlocks(doc.blocks.length > 0 ? doc.blocks : [createEmptyNewsBlock('text')]);
     setActiveTab('edit');
     setError(null);
@@ -135,6 +171,53 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     setFocusBlockId(null);
     setOpenInserterIndex(null);
   }, [article]);
+
+  const toggleTag = (tagId: number) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId],
+    );
+    if (tagError) setTagError(null);
+    if (error) setError(null);
+  };
+
+  const handleAddTag = async () => {
+    const trimmed = newTagName.trim();
+    if (!trimmed) {
+      setTagError('Введите название тега.');
+      return;
+    }
+    setTagError(null);
+    const res = await onCreateTag(trimmed);
+    if (res.error) {
+      setTagError(res.error);
+      return;
+    }
+    if (res.item) {
+      const createdId = res.item.id;
+      setSelectedTagIds((prev) => (prev.includes(createdId) ? prev : [...prev, createdId]));
+    }
+    setNewTagName('');
+    setAddingTag(false);
+  };
+
+  const handleAddVersion = async () => {
+    const trimmed = newVersionName.trim();
+    if (!trimmed) {
+      setVersionError('Введите название версии.');
+      return;
+    }
+    setVersionError(null);
+    const res = await onCreateVersion(trimmed);
+    if (res.error) {
+      setVersionError(res.error);
+      return;
+    }
+    if (res.item) {
+      setSelectedVersionId(String(res.item.id));
+    }
+    setNewVersionName('');
+    setAddingVersion(false);
+  };
 
   const insertBlockAt = useCallback((index: number, type: NewsBlockType) => {
     const nextBlock = createEmptyNewsBlock(type);
@@ -227,6 +310,8 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     e?.preventDefault();
     setError(null);
     setTitleError(null);
+    setTagError(null);
+    setVersionError(null);
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
@@ -236,7 +321,22 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       return;
     }
 
-    const serializedBody = serializeNewsBlocks(blocks, tag);
+    if (selectedTagIds.length === 0) {
+      setTagError('Выберите хотя бы один тег (или добавьте новый).');
+      setError('Выберите хотя бы один тег перед публикацией.');
+      if (activeTab === 'preview') setActiveTab('edit');
+      return;
+    }
+
+    const parsedVersionId = Number(selectedVersionId);
+    if (!selectedVersionId || !Number.isFinite(parsedVersionId)) {
+      setVersionError('Выберите версию ПО (или добавьте новую).');
+      setError('Выберите версию ПО перед публикацией.');
+      if (activeTab === 'preview') setActiveTab('edit');
+      return;
+    }
+
+    const serializedBody = serializeNewsBlocks(blocks);
     if (!serializedBody) {
       setError(
         'Добавьте хотя бы один заполненный блок: заголовок, текст, список, изображение, врезку или цитату.',
@@ -245,7 +345,12 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       return;
     }
 
-    const err = await onSubmit({ title: trimmedTitle, body: serializedBody });
+    const err = await onSubmit({
+      title: trimmedTitle,
+      body: serializedBody,
+      tag_ids: selectedTagIds,
+      version_id: parsedVersionId,
+    });
     if (err) {
       setError(err);
     }
@@ -258,19 +363,17 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
     article?.updated_at ?? article?.created_at ?? new Date().toISOString(),
   );
   const readingTime = estimateReadingTime(blocks);
-  const tagMeta = getNewsTagMeta(tag);
+  const selectedTags = tags.filter((t) => selectedTagIds.includes(t.id));
+  const selectedVersion =
+    versions.find((v) => String(v.id) === selectedVersionId) ?? null;
 
   const previewNode = (
     <article className="max-w-3xl mx-auto">
-      {tagMeta ? (
-        <div className="mb-3">
-          <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${tagMeta.badgeClass}`}
-          >
-            {tagMeta.label}
-          </span>
-        </div>
-      ) : null}
+      <NewsMetaBadges
+        tags={selectedTags}
+        version={selectedVersion}
+        className="mb-3"
+      />
 
       <h1 className="font-display text-2xl sm:text-[32px] font-bold text-[var(--dmc-color-text-primary)] leading-[1.2] text-balance">
         {title.trim() || 'Заголовок не указан'}
@@ -321,27 +424,207 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       onPaste={(e) => void handlePaste(e)}
       className="max-w-3xl mx-auto flex flex-col gap-3"
     >
-      {/* Tag selector */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-1">
-        {NEWS_TAG_OPTIONS.map((opt) => {
-          const active = tag === opt.value;
-          return (
-            <button
-              key={opt.value || 'none'}
-              type="button"
-              onClick={() => setTag(opt.value)}
-              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                active
-                  ? opt.value
-                    ? opt.badgeClass
-                    : 'border-[#2196f3] bg-[#2196f3]/15 text-[#42a5f5]'
-                  : 'border-[var(--dmc-color-border)] text-[var(--dmc-color-text-secondary)] hover:border-[var(--dmc-color-text-secondary)]/60 hover:text-[var(--dmc-color-text-primary)]'
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
+      {/* Tags & Version metadata */}
+      <div className="flex flex-col gap-4 rounded-[10px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)]/40 p-4 mb-2">
+        {/* Multi-select Tag buttons */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--dmc-color-input-text-muted)]">
+              <Tag className="w-3.5 h-3.5" />
+              Теги <span className="text-[#df2727]">*</span>
+            </span>
+            {!addingTag ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingTag(true);
+                  setTagError(null);
+                }}
+                disabled={savingDictionary}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#42a5f5] hover:text-[#2196f3] transition-colors cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                Добавить тег
+              </button>
+            ) : null}
+          </div>
+
+          {loadingDictionaries && tags.length === 0 ? (
+            <span className="text-[12px] text-[var(--dmc-color-text-secondary)]">
+              Загрузка тегов…
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {tags.length === 0 && !addingTag ? (
+                <span className="text-[12px] text-[var(--dmc-color-text-secondary)]">
+                  Тегов пока нет — добавьте первый тег справа.
+                </span>
+              ) : null}
+              {tags.map((item) => {
+                const active = selectedTagIds.includes(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleTag(item.id)}
+                    className={getTagButtonClass(active, 'md')}
+                  >
+                    {item.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {addingTag ? (
+            <div className="flex flex-wrap items-center gap-2 mt-1">
+              <div className="w-full sm:w-56">
+                <Input
+                  inputSize="sm"
+                  placeholder="Название нового тега"
+                  value={newTagName}
+                  maxLength={255}
+                  autoFocus
+                  onChange={(e) => {
+                    setNewTagName(e.target.value);
+                    if (tagError) setTagError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddTag();
+                    } else if (e.key === 'Escape') {
+                      setAddingTag(false);
+                      setNewTagName('');
+                    }
+                  }}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={savingDictionary}
+                onClick={() => void handleAddTag()}
+              >
+                Создать
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={savingDictionary}
+                onClick={() => {
+                  setAddingTag(false);
+                  setNewTagName('');
+                  setTagError(null);
+                }}
+              >
+                Отмена
+              </Button>
+            </div>
+          ) : null}
+
+          {tagError ? (
+            <p className="text-[12px] text-[#df2727]">{tagError}</p>
+          ) : null}
+        </div>
+
+        <Divider />
+
+        {/* Version Select + inline add */}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+            <div className="w-full sm:w-64">
+              <Select
+                label="Версия ПО *"
+                selectSize="sm"
+                placeholder={
+                  loadingDictionaries && versions.length === 0
+                    ? 'Загрузка версий…'
+                    : versions.length === 0
+                      ? 'Нет доступных версий'
+                      : 'Выберите версию…'
+                }
+                value={selectedVersionId}
+                onChange={(e) => {
+                  setSelectedVersionId(e.target.value);
+                  if (versionError) setVersionError(null);
+                  if (error) setError(null);
+                }}
+                options={versions.map((v) => ({
+                  value: String(v.id),
+                  label: v.name,
+                }))}
+                error={versionError ?? undefined}
+              />
+            </div>
+
+            {!addingVersion ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                leftIcon={<Plus className="w-3.5 h-3.5" />}
+                disabled={savingDictionary}
+                onClick={() => {
+                  setAddingVersion(true);
+                  setVersionError(null);
+                }}
+              >
+                Добавить версию
+              </Button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-40">
+                  <Input
+                    inputSize="sm"
+                    placeholder="Например, 1.4.2"
+                    value={newVersionName}
+                    maxLength={255}
+                    autoFocus
+                    onChange={(e) => {
+                      setNewVersionName(e.target.value);
+                      if (versionError) setVersionError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddVersion();
+                      } else if (e.key === 'Escape') {
+                        setAddingVersion(false);
+                        setNewVersionName('');
+                      }
+                    }}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={savingDictionary}
+                  onClick={() => void handleAddVersion()}
+                >
+                  Создать
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={savingDictionary}
+                  onClick={() => {
+                    setAddingVersion(false);
+                    setNewVersionName('');
+                    setVersionError(null);
+                  }}
+                >
+                  Отмена
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Title */}

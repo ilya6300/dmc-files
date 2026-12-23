@@ -38,14 +38,27 @@ export interface FolderBreadcrumb {
   name: string;
 }
 
+export interface NewsTagItem {
+  id: number;
+  name: string;
+}
+
+export interface NewsVersionItem {
+  id: number;
+  name: string;
+}
+
 export interface NewsItem {
   id: string;
   title: string;
   body: string;
+  is_published?: boolean;
   created_at?: string;
   updated_at?: string;
   author_name?: string;
   author_id?: string;
+  tags: NewsTagItem[];
+  version: NewsVersionItem | null;
 }
 
 export interface UserRecord {
