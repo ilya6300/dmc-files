@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { observer } from 'mobx-react-lite';
 import {
   Activity,
@@ -13,6 +14,7 @@ import {
   UserCog,
   Users,
   UsersRound,
+  X,
 } from 'lucide-react';
 import {
   Alert,
@@ -78,18 +80,159 @@ const PERM_META: Array<{
   },
 ];
 
-const UserAvatar: React.FC<{ user: AdminUserRecord; size?: 'sm' | 'md' }> = ({
-  user,
-  size = 'sm',
-}) => {
+type ActionTone = 'delete' | 'create' | 'update' | 'download' | 'login' | 'logout' | 'neutral';
+
+const ACTION_META: Record<string, { label: string; tone: ActionTone }> = {
+  'group.delete': { label: 'Удалено: группа', tone: 'delete' },
+  'group.create': { label: 'Добавлено: группа', tone: 'create' },
+  'group.update': { label: 'Обновлено: группа', tone: 'update' },
+  'folder.create': { label: 'Добавлено: папка', tone: 'create' },
+  'folder.update': { label: 'Обновлено: папка', tone: 'update' },
+  'folder.rename': { label: 'Переименовано: папка', tone: 'update' },
+  'folder.move': { label: 'Перемещено: папка', tone: 'update' },
+  'folder.delete': { label: 'Удалено: папка', tone: 'delete' },
+  'auth.login': { label: 'Вход', tone: 'login' },
+  'auth.logout': { label: 'Выход', tone: 'logout' },
+  'file.upload': { label: 'Загружен: файл', tone: 'create' },
+  'file.download': { label: 'Скачан: файл', tone: 'download' },
+  'file.update': { label: 'Обновлено: файл', tone: 'update' },
+  'file.rename': { label: 'Переименовано: файл', tone: 'update' },
+  'file.move': { label: 'Перемещено: файл', tone: 'update' },
+  'file.delete': { label: 'Удалено: файл', tone: 'delete' },
+  'news.create': { label: 'Добавлено: новость', tone: 'create' },
+  'news.update': { label: 'Обновил: новость', tone: 'update' },
+  'news.delete': { label: 'Удалено: новость', tone: 'delete' },
+  'news_tag.create': { label: 'Добавлено: новостной тег', tone: 'create' },
+  'news_tag.update': { label: 'Обновлено: новостной тег', tone: 'update' },
+  'news_tag.delete': { label: 'Удалено: новостной тег', tone: 'delete' },
+  'news_version.create': { label: 'Добавлено: версия ПО', tone: 'create' },
+  'news_version.update': { label: 'Обновлено: версия ПО', tone: 'update' },
+  'news_version.delete': { label: 'Удалено: версия ПО', tone: 'delete' },
+  'user.update': { label: 'Обновлено: пользователь', tone: 'update' },
+  'user.permissions.update': { label: 'Обновлено: права пользователя', tone: 'update' },
+  'permissions.update': { label: 'Обновлено: права пользователя', tone: 'update' },
+};
+
+const ACTION_TONE_CLASS: Record<ActionTone, string> = {
+  delete: 'bg-[#df2727]/15 text-[#ef4444] border-[#df2727]/30',
+  create: 'bg-[#22c55e]/15 text-[#22c55e] border-[#22c55e]/30',
+  update: 'bg-[#2196f3]/15 text-[#42a5f5] border-[#2196f3]/30',
+  download: 'bg-[#06b6d4]/15 text-[#22d3ee] border-[#06b6d4]/30',
+  login: 'bg-[#8b5cf6]/15 text-[#a78bfa] border-[#8b5cf6]/30',
+  logout: 'bg-[var(--dmc-color-border)]/40 text-[var(--dmc-color-text-secondary)] border-[var(--dmc-color-border)]',
+  neutral: 'bg-[var(--dmc-color-surface-subtle)] text-[var(--dmc-color-text-secondary)] border-[var(--dmc-color-border)]',
+};
+
+function getActionMeta(action: string): { label: string; tone: ActionTone } {
+  const key = action.trim().toLowerCase();
+  if (ACTION_META[key]) return ACTION_META[key];
+  if (key.includes('delete') || key.includes('remove')) {
+    return { label: action, tone: 'delete' };
+  }
+  if (key.includes('create') || key.includes('upload')) {
+    return { label: action, tone: 'create' };
+  }
+  if (key.includes('update') || key.includes('edit') || key.includes('rename') || key.includes('move')) {
+    return { label: action, tone: 'update' };
+  }
+  if (key.includes('download')) {
+    return { label: action, tone: 'download' };
+  }
+  if (key.includes('login')) {
+    return { label: action, tone: 'login' };
+  }
+  if (key.includes('logout')) {
+    return { label: action, tone: 'logout' };
+  }
+  return { label: action, tone: 'neutral' };
+}
+
+function getUserFullNameLastFirst(user: Pick<AdminUserRecord, 'id' | 'name' | 'last_name'>): string {
+  const full = [user.last_name, user.name]
+    .map((s) => (s ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+  return full || `Пользователь #${user.id}`;
+}
+
+const PhotoLightbox: React.FC<{
+  open: boolean;
+  src: string;
+  alt: string;
+  onClose: () => void;
+}> = ({ open, src, alt, onClose }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const content = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt}
+      onClick={onClose}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Закрыть фото"
+        className="absolute top-4 right-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors cursor-pointer"
+      >
+        <X className="w-5 h-5" />
+      </button>
+      <img
+        src={src}
+        alt={alt}
+        onClick={(e) => e.stopPropagation()}
+        className="max-w-[92vw] max-h-[90vh] w-auto h-auto rounded-[10px] object-contain shadow-2xl"
+      />
+    </div>
+  );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
+};
+
+const UserAvatar: React.FC<{
+  user: AdminUserRecord;
+  size?: 'sm' | 'md';
+  onPreviewPhoto?: (src: string, alt: string) => void;
+}> = ({ user, size = 'sm', onPreviewPhoto }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const sizeClass = size === 'md' ? 'h-12 w-12 text-sm' : 'h-8 w-8 text-[11px]';
+  const displayName = getUserDisplayName(user);
 
   if (user.personal_photo && !imgFailed) {
+    if (onPreviewPhoto) {
+      return (
+        <button
+          type="button"
+          onClick={() => onPreviewPhoto(user.personal_photo!, displayName)}
+          title="Увеличить фото"
+          className={`${sizeClass} rounded-full overflow-hidden shrink-0 border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)] hover:ring-2 hover:ring-[#2196f3]/60 transition-all cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2196f3]`}
+        >
+          <img
+            src={user.personal_photo}
+            alt={displayName}
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        </button>
+      );
+    }
+
     return (
       <img
         src={user.personal_photo}
-        alt={getUserDisplayName(user)}
+        alt={displayName}
         onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover shrink-0 border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)]`}
       />
@@ -456,8 +599,13 @@ export const AdminView: React.FC = observer(() => {
     [adminStore, handleInlineGroupFlag],
   );
 
-  const activityColumns: TableColumn<ActivityRecord>[] = useMemo(
-    () => [
+  const activityColumns: TableColumn<ActivityRecord>[] = useMemo(() => {
+    const usersById = new Map<string, AdminUserRecord>();
+    for (const u of adminStore.users) {
+      usersById.set(String(u.id), u);
+    }
+
+    return [
       {
         key: 'created_at',
         header: 'Дата и время',
@@ -471,29 +619,52 @@ export const AdminView: React.FC = observer(() => {
       {
         key: 'user',
         header: 'Пользователь',
-        width: '200px',
-        render: (row) => (
-          <div className="min-w-0">
-            <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)] truncate">
-              {row.user_name ?? `ID ${row.user_id}`}
-            </div>
-            {row.user_name ? (
-              <div className="font-mono text-xs text-[var(--dmc-color-text-secondary)] tabular-nums">
-                ID {row.user_id}
+        width: '240px',
+        render: (row) => {
+          const matchedUser = usersById.get(row.user_id);
+          const title = matchedUser
+            ? getUserFullNameLastFirst(matchedUser)
+            : row.user_name && row.user_name.trim() !== row.user_id
+              ? row.user_name.trim()
+              : `Пользователь #${row.user_id}`;
+          const metaParts: string[] = [];
+          if (row.user_id) metaParts.push(`ID ${row.user_id}`);
+          if (matchedUser?.group?.name) metaParts.push(matchedUser.group.name);
+
+          return (
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-[var(--dmc-color-text-primary)] truncate">
+                {title}
               </div>
-            ) : null}
-          </div>
-        ),
+              <div className="text-xs text-[var(--dmc-color-text-secondary)] truncate tabular-nums">
+                {metaParts.join(' · ') || '—'}
+              </div>
+            </div>
+          );
+        },
       },
       {
         key: 'action',
         header: 'Действие',
-        width: '200px',
-        render: (row) => (
-          <span className="font-mono text-xs font-medium text-[var(--dmc-color-title)]">
-            {row.action}
-          </span>
-        ),
+        width: '230px',
+        render: (row) => {
+          const meta = getActionMeta(row.action);
+          return (
+            <div className="flex flex-col items-start gap-0.5">
+              <span
+                title={row.action}
+                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${ACTION_TONE_CLASS[meta.tone]}`}
+              >
+                {meta.label}
+              </span>
+              {meta.label !== row.action ? (
+                <span className="font-mono text-[10px] text-[var(--dmc-color-text-secondary)]/80">
+                  {row.action}
+                </span>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         key: 'details',
@@ -504,9 +675,8 @@ export const AdminView: React.FC = observer(() => {
           </span>
         ),
       },
-    ],
-    [],
-  );
+    ];
+  }, [adminStore.users]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -921,6 +1091,7 @@ const EmployeeCardDrawer: React.FC<{
   const [permNewsPublish, setPermNewsPublish] = useState(false);
   const [permUsersManage, setPermUsersManage] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<{ src: string; alt: string } | null>(null);
 
   useEffect(() => {
     if (open && user) {
@@ -930,6 +1101,8 @@ const EmployeeCardDrawer: React.FC<{
       setPermFilesUpload(user.perm_files_upload);
       setPermNewsPublish(user.perm_news_publish);
       setPermUsersManage(user.perm_users_manage);
+    } else if (!open) {
+      setPreviewPhoto(null);
     }
   }, [open, user]);
 
@@ -993,7 +1166,11 @@ const EmployeeCardDrawer: React.FC<{
           {formError ? <Alert variant="error" message={formError} /> : null}
 
           <div className="flex items-center gap-3.5">
-            <UserAvatar user={user} size="md" />
+            <UserAvatar
+              user={user}
+              size="md"
+              onPreviewPhoto={(src, alt) => setPreviewPhoto({ src, alt })}
+            />
             <div className="min-w-0">
               <div className="text-[16px] font-semibold text-[var(--dmc-color-text-primary)] truncate">
                 {getUserDisplayName(user)}
@@ -1158,6 +1335,12 @@ const EmployeeCardDrawer: React.FC<{
           ) : null}
         </form>
       ) : null}
+      <PhotoLightbox
+        open={previewPhoto !== null}
+        src={previewPhoto?.src ?? ''}
+        alt={previewPhoto?.alt ?? ''}
+        onClose={() => setPreviewPhoto(null)}
+      />
     </SideDrawer>
   );
 };
