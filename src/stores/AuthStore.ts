@@ -99,11 +99,28 @@ export class AuthStore {
       isTokenExpiringSoon: () => this.isTokenExpiringSoon(),
       refreshSession: () => this.refreshSession(),
       clearSession: () => this.clearSession(),
+      onForbidden: () => {
+        if (this.accessToken && !this.isLoadingPermissions) {
+          void this.loadPermissions();
+        }
+      },
     });
   }
 
   get isAuthenticated(): boolean {
     return Boolean(this.accessToken);
+  }
+
+  get currentUserId(): number | null {
+    return this.permissions?.id ?? null;
+  }
+
+  get currentGroupId(): number | null {
+    return this.permissions?.group_id ?? null;
+  }
+
+  get isSuperuser(): boolean {
+    return this.permissions?.is_superuser === true;
   }
 
   get canUploadFiles(): boolean {
@@ -389,6 +406,9 @@ export class AuthStore {
       );
       runInAction(() => {
         this.permissions = {
+          id: typeof perms?.id === "number" ? perms.id : undefined,
+          is_superuser: Boolean(perms?.is_superuser),
+          group_id: typeof perms?.group_id === "number" ? perms.group_id : null,
           perm_files_upload: Boolean(perms?.perm_files_upload),
           perm_news_publish: Boolean(perms?.perm_news_publish),
           perm_users_manage: Boolean(perms?.perm_users_manage),
@@ -401,6 +421,9 @@ export class AuthStore {
         this.isLoadingPermissions = false;
         if (err instanceof ApiError && err.status !== 401) {
           this.permissions = {
+            id: undefined,
+            is_superuser: false,
+            group_id: null,
             perm_files_upload: false,
             perm_news_publish: false,
             perm_users_manage: false,
@@ -470,6 +493,7 @@ export class AuthStore {
       });
 
       this.scheduleRefreshTimer(this.expiresIn);
+      void this.loadPermissions();
       return true;
     } catch {
       await this.clearSession();

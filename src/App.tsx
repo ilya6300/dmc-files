@@ -33,6 +33,8 @@ const WorkspaceShell: React.FC = observer(() => {
     return () => window.removeEventListener('pageshow', onPageShow);
   }, [authStore]);
 
+  const canAccessAdmin = authStore.isSuperuser || authStore.canManageUsers;
+
   const navItems: NavItem[] = useMemo(() => {
     const items: NavItem[] = [
       {
@@ -46,22 +48,22 @@ const WorkspaceShell: React.FC = observer(() => {
         icon: <Newspaper className="w-4 h-4" />,
       },
     ];
-    if (authStore.canManageUsers) {
+    if (canAccessAdmin) {
       items.push({
         key: 'admin',
-        label: 'Администрирование',
+        label: 'Админ панель',
         icon: <Shield className="w-4 h-4" />,
       });
     }
     return items;
-  }, [authStore.canManageUsers]);
+  }, [canAccessAdmin]);
 
   // If permissions changed and current section is no longer allowed, return to files
   useEffect(() => {
-    if (activeSection === 'admin' && !authStore.canManageUsers) {
+    if (activeSection === 'admin' && !canAccessAdmin) {
       setActiveSection('files');
     }
-  }, [activeSection, authStore.canManageUsers]);
+  }, [activeSection, canAccessAdmin]);
 
   const authProgress = useMemo<{
     open: boolean;
@@ -191,7 +193,7 @@ const WorkspaceShell: React.FC = observer(() => {
       >
         {activeSection === 'files' ? <FilesView /> : null}
         {activeSection === 'news' ? <NewsView /> : null}
-        {activeSection === 'admin' && authStore.canManageUsers ? <AdminView /> : null}
+        {activeSection === 'admin' && canAccessAdmin ? <AdminView /> : null}
       </AppShell>
       <AuthProgressModal
         open={authProgress.open}

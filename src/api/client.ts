@@ -23,6 +23,7 @@ export interface AuthSessionDelegate {
   isTokenExpiringSoon?: () => boolean;
   refreshSession: () => Promise<boolean>;
   clearSession: () => Promise<void>;
+  onForbidden?: () => void;
 }
 
 export interface RequestOptions {
@@ -166,6 +167,9 @@ export class ApiClient {
       }
 
       if (status === 403) {
+        if (!options.skipAuth && this.delegate?.onForbidden) {
+          this.delegate.onForbidden();
+        }
         throw new ApiError(
           403,
           "Недостаточно прав для выполнения этого действия.",

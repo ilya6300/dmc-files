@@ -19,6 +19,11 @@ export class RootStore {
       this.newsStore.reset();
       this.adminStore.reset();
     });
+    this.adminStore.setCallbacks({
+      getCurrentUserId: () => this.authStore.currentUserId,
+      getCurrentGroupId: () => this.authStore.currentGroupId,
+      onCurrentPermissionsChanged: () => this.authStore.loadPermissions(),
+    });
   }
 }
 

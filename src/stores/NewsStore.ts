@@ -1,5 +1,4 @@
 import { makeAutoObservable, runInAction } from 'mobx';
-import { publicReq } from '../api/api.config';
 import { ApiError, apiClient } from '../api/client';
 import type { NewsItem, NewsTagItem, NewsVersionItem } from '../types/api';
 import { extractNewsPlainText, hasValidNewsContent } from '../utils/newsBlocks';
@@ -228,11 +227,15 @@ export class NewsStore {
   get filteredItems(): NewsItem[] {
     const q = this.searchQuery.trim().toLowerCase();
     if (!q) return this.items;
+    const isVersionQuery = this.versions.some((v) => v.name.toLowerCase() === q);
     return this.items.filter((item) => {
+      if (isVersionQuery) {
+        return item.version !== null && item.version.name.toLowerCase() === q;
+      }
+      if (item.version?.name.toLowerCase().includes(q)) return true;
+      if (item.tags.some((tag) => tag.name.toLowerCase().includes(q))) return true;
       if (item.title.toLowerCase().includes(q)) return true;
       if (extractNewsPlainText(item.body).toLowerCase().includes(q)) return true;
-      if (item.tags.some((tag) => tag.name.toLowerCase().includes(q))) return true;
-      if (item.version?.name.toLowerCase().includes(q)) return true;
       return false;
     });
   }
@@ -281,16 +284,10 @@ export class NewsStore {
       const [rawTags, rawVersions] = await Promise.all([
         apiClient.request<unknown>('/news/tags', {
           method: 'GET',
-          client: publicReq,
-          skipAuth: true,
-          skipAuthRefresh: true,
           signal: controller.signal,
         }),
         apiClient.request<unknown>('/news/versions', {
           method: 'GET',
-          client: publicReq,
-          skipAuth: true,
-          skipAuthRefresh: true,
           signal: controller.signal,
         }),
       ]);
@@ -638,9 +635,6 @@ export class NewsStore {
         `/news/${encodeURIComponent(id)}`,
         {
           method: 'GET',
-          client: publicReq,
-          skipAuth: true,
-          skipAuthRefresh: true,
           signal: controller.signal,
         },
       );
@@ -679,24 +673,25 @@ export class NewsStore {
     if (uniqueTagIds.length === 0) {
       return 'Выберите хотя бы один тег.';
     }
-    if (payload.version_id === null || !Number.isFinite(payload.version_id)) {
-      return 'Выберите версию ПО.';
-    }
 
     runInAction(() => {
       this.saving = true;
     });
 
     try {
+      const requestBody: Record<string, unknown> = {
+        title,
+        body,
+        is_published: payload.is_published ?? true,
+        tag_ids: uniqueTagIds,
+      };
+      if (payload.version_id !== null && Number.isFinite(payload.version_id)) {
+        requestBody.version_id = payload.version_id;
+      }
+
       await apiClient.request('/news', {
         method: 'POST',
-        body: {
-          title,
-          body,
-          is_published: payload.is_published ?? true,
-          tag_ids: uniqueTagIds,
-          version_id: payload.version_id,
-        },
+        body: requestBody,
       });
       await this.loadNews();
       return null;
@@ -706,7 +701,7 @@ export class NewsStore {
         return 'Выбранный тег или версия не найдены. Справочники обновлены — выберите актуальные значения.';
       }
       if (err instanceof ApiError && err.status === 422) {
-        return 'Проверьте обязательные поля: заголовок, содержимое, хотя бы один тег и версию ПО.';
+        return 'Проверьте обязательные поля: заголовок, содержимое и хотя бы один тег.';
       }
       return err instanceof Error ? err.message : 'Не удалось опубликовать новость.';
     } finally {
@@ -739,9 +734,6 @@ export class NewsStore {
     if (uniqueTagIds.length === 0) {
       return 'Выберите хотя бы один тег.';
     }
-    if (payload.version_id === null || !Number.isFinite(payload.version_id)) {
-      return 'Выберите версию ПО.';
-    }
 
     runInAction(() => {
       this.saving = true;
@@ -752,8 +744,10 @@ export class NewsStore {
         title,
         body,
         tag_ids: uniqueTagIds,
-        version_id: payload.version_id,
       };
+      if (payload.version_id !== null && Number.isFinite(payload.version_id)) {
+        bodyPayload.version_id = payload.version_id;
+      }
       if (payload.is_published !== undefined) {
         bodyPayload.is_published = payload.is_published;
       }
@@ -776,8 +770,10 @@ export class NewsStore {
                 body,
                 tags: this.tags.filter((t) => uniqueTagIds.includes(t.id)),
                 version:
-                  this.versions.find((v) => v.id === payload.version_id) ??
-                  this.selectedArticle.version,
+                  payload.version_id !== null
+                    ? (this.versions.find((v) => v.id === payload.version_id) ??
+                      this.selectedArticle.version)
+                    : null,
               };
         }
       });
@@ -788,7 +784,7 @@ export class NewsStore {
         return 'Новость, тег или версия не найдены. Справочники обновлены — проверьте выбор.';
       }
       if (err instanceof ApiError && err.status === 422) {
-        return 'Проверьте обязательные поля: заголовок, содержимое, хотя бы один тег и версию ПО.';
+        return 'Проверьте обязательные поля: заголовок, содержимое и хотя бы один тег.';
       }
       return err instanceof Error ? err.message : 'Не удалось обновить новость.';
     } finally {

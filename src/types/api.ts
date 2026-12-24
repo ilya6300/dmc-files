@@ -5,9 +5,63 @@ export interface AuthTokenResponse {
 }
 
 export interface UserPermissions {
+  id?: number;
+  is_superuser: boolean;
+  group_id: number | null;
   perm_files_upload: boolean;
   perm_news_publish: boolean;
   perm_users_manage: boolean;
+}
+
+export interface UserPermissionFlags {
+  perm_files_upload: boolean;
+  perm_news_publish: boolean;
+  perm_users_manage: boolean;
+}
+
+export interface UserGroup {
+  id: number;
+  name: string;
+  perm_files_upload: boolean;
+  perm_news_publish: boolean;
+  perm_users_manage: boolean;
+}
+
+export interface AdminUserRecord {
+  id: number;
+  name: string;
+  last_name: string;
+  personal_photo: string | null;
+  is_superuser: boolean;
+  group_id: number | null;
+  group: UserGroup | null;
+  perm_files_upload: boolean;
+  perm_news_publish: boolean;
+  perm_users_manage: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface UpdateUserPayload {
+  is_superuser?: boolean;
+  group_id?: number | null;
+  perm_files_upload?: boolean;
+  perm_news_publish?: boolean;
+  perm_users_manage?: boolean;
+}
+
+export interface CreateGroupPayload {
+  name: string;
+  perm_files_upload?: boolean;
+  perm_news_publish?: boolean;
+  perm_users_manage?: boolean;
+}
+
+export interface UpdateGroupPayload {
+  name?: string;
+  perm_files_upload?: boolean;
+  perm_news_publish?: boolean;
+  perm_users_manage?: boolean;
 }
 
 export interface FolderItem {
@@ -28,9 +82,11 @@ export interface FileItem {
   size_bytes?: number;
   mime_type?: string | null;
   content_type?: string | null;
+  sha256?: string | null;
   created_at?: string;
   updated_at?: string;
   uploaded_by?: string;
+  uploaded_by_id?: string | null;
 }
 
 export interface FolderBreadcrumb {
