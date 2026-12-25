@@ -6,11 +6,14 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: process.env.GITHUB_ACTIONS ? '/dmc-files/' : '/',
+    base: '/',
+    build: {
+      outDir: 'build',
+    },
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
+      // Copies src/assets into build/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
       {
@@ -20,11 +23,11 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
+          const buildDir = path.resolve(__dirname, 'build');
           const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          const buildAssets = path.resolve(buildDir, 'src/assets');
+          if (fs.existsSync(buildDir) && fs.existsSync(srcAssets)) {
+            fs.cpSync(srcAssets, buildAssets, {recursive: true, force: true});
           }
         },
       },

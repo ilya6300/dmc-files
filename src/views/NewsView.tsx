@@ -86,7 +86,7 @@ export const NewsView: React.FC = observer(() => {
     title: string;
     body: string;
     tag_ids: number[];
-    version_id: number;
+    version_id: number | null;
   }): Promise<string | null> => {
     const isEditing = Boolean(editingArticle);
     const err = editingArticle

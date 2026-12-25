@@ -21,6 +21,7 @@ import {
   removeUploadSession,
   saveUploadSession,
 } from '../utils/resumableUpload';
+import { normalizeSha256, Sha256Hasher } from '../utils/sha256';
 
 const CHUNKED_UPLOAD_THRESHOLD_BYTES = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_CHUNK_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -88,22 +89,10 @@ export interface DownloadProgressState {
 
 const BLOB_STREAM_FALLBACK_LIMIT_BYTES = 150 * 1024 * 1024; // 150 MB
 const PROGRESS_THROTTLE_MS = 200;
-
-interface SaveFileWritable {
-  write: (data: Uint8Array) => Promise<void>;
-  close: () => Promise<void>;
-  abort?: () => Promise<void>;
-}
-
-interface SaveFileHandle {
-  createWritable: () => Promise<SaveFileWritable>;
-}
-
-type WindowWithSavePicker = Window & {
-  showSaveFilePicker?: (options?: {
-    suggestedName?: string;
-  }) => Promise<SaveFileHandle>;
-};
+const MAX_DOWNLOAD_RESUME_RETRIES = 5;
+const DOWNLOAD_RETRY_BASE_DELAY_MS = 1_500;
+const DOWNLOAD_RETRY_MAX_DELAY_MS = 15_000;
+const BLOB_REVOKE_DELAY_MS = 60_000;
 
 export interface ArchiveDownloadResult {
   error: string | null;
@@ -187,6 +176,11 @@ function mapRawFile(item: Record<string, unknown>): FileItem {
     size: resolvedSize,
     size_bytes: resolvedSize,
     mime_type: resolvedMime,
+    sha256: normalizeSha256(item.sha256 as string | null | undefined),
+    uploaded_by_id:
+      item.uploaded_by_id !== null && item.uploaded_by_id !== undefined
+        ? String(item.uploaded_by_id)
+        : undefined,
     created_at: typeof item.created_at === 'string' ? item.created_at : undefined,
     updated_at: typeof item.updated_at === 'string' ? item.updated_at : undefined,
   };
@@ -237,7 +231,7 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), BLOB_REVOKE_DELAY_MS);
 }
 
 function triggerDirectDownload(url: string, filename: string): void {
@@ -1346,22 +1340,7 @@ export class FilesStore {
   async downloadFile(file: FileItem): Promise<string | null> {
     const safeFilename = sanitizeArchiveSegment(file.name, 'download');
     const knownSize = file.size ?? file.size_bytes;
-
-    // 1. Try File System Access API (Chrome/Edge) immediately inside user gesture
-    //    so large files stream directly to disk with zero RAM buffering.
-    let saveHandle: SaveFileHandle | null = null;
-    const picker = (window as WindowWithSavePicker).showSaveFilePicker;
-    if (typeof picker === 'function') {
-      try {
-        saveHandle = await picker({ suggestedName: safeFilename });
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return null;
-        }
-        // NotAllowedError / SecurityError / unsupported context -> fall back below
-        saveHandle = null;
-      }
-    }
+    const expectedMetaSha256 = normalizeSha256(file.sha256);
 
     const controller = new AbortController();
     this.downloadAbortController?.abort();
@@ -1370,9 +1349,6 @@ export class FilesStore {
     runInAction(() => {
       this.downloadingId = file.id;
     });
-
-    let writable: SaveFileWritable | null = null;
-    let resolvedUrl: string | null = null;
 
     try {
       const link = await apiClient.request<DownloadLinkResponse>(
@@ -1391,14 +1367,12 @@ export class FilesStore {
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         return 'Получена некорректная ссылка на скачивание.';
       }
-      resolvedUrl = parsed.toString();
+      const resolvedUrl = parsed.toString();
 
       const canStreamToBlob =
-        !saveHandle &&
-        knownSize !== undefined &&
-        knownSize <= BLOB_STREAM_FALLBACK_LIMIT_BYTES;
+        knownSize === undefined || knownSize <= BLOB_STREAM_FALLBACK_LIMIT_BYTES;
 
-      if (!saveHandle && !canStreamToBlob) {
+      if (!canStreamToBlob) {
         triggerDirectDownload(resolvedUrl, safeFilename);
         return null;
       }
@@ -1411,33 +1385,45 @@ export class FilesStore {
           throw err;
         }
         // Typically CORS missing on direct download URL -> fall back to browser link
+        // which downloads straight to the default Downloads folder and auto-renames duplicates.
         triggerDirectDownload(resolvedUrl, safeFilename);
         return null;
       }
 
       if (!response.ok) {
+        if (response.status === 401) {
+          return 'Ссылка на скачивание истекла или недействительна. Попробуйте скачать файл ещё раз.';
+        }
+        if (response.status === 404) {
+          return 'Файл не найден на сервере.';
+        }
+        if (response.status >= 500) {
+          return 'Файл на сервере повреждён или обрезан.';
+        }
         return `Не удалось скачать файл (HTTP ${response.status}).`;
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) {
+      if (!response.body?.getReader) {
         triggerDirectDownload(resolvedUrl, safeFilename);
         return null;
       }
 
       const headerLength = Number(response.headers.get('content-length') ?? '');
-      const totalBytes =
+      let totalBytes =
         Number.isFinite(headerLength) && headerLength > 0
           ? headerLength
           : knownSize !== undefined && knownSize > 0
             ? knownSize
             : 0;
+      const headerSha256 = normalizeSha256(response.headers.get('x-file-sha256'));
+      const etagSha256 = normalizeSha256(response.headers.get('etag'));
+      const contentType =
+        response.headers.get('content-type') ||
+        file.mime_type ||
+        'application/octet-stream';
 
-      if (saveHandle) {
-        writable = await saveHandle.createWritable();
-      }
-
-      const blobChunks: BlobPart[] = [];
+      let blobChunks: Uint8Array<ArrayBuffer>[] = [];
+      let hasher = new Sha256Hasher();
       let loadedBytes = 0;
       const startedAt = performance.now();
       let lastReportAt = 0;
@@ -1474,45 +1460,113 @@ export class FilesStore {
         });
       };
 
+      const readResponseStream = async (resp: Response): Promise<void> => {
+        const streamReader = resp.body?.getReader();
+        if (!streamReader) {
+          throw new Error('Браузер не поддерживает потоковое чтение ответа.');
+        }
+        while (true) {
+          const { done, value } = await streamReader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+
+          hasher.update(value);
+          blobChunks.push(value);
+          loadedBytes += value.byteLength;
+          publishProgress(false);
+        }
+      };
+
       publishProgress(true);
 
+      let resumeAttempt = 0;
+      let activeResponse: Response = response;
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
+        try {
+          await readResponseStream(activeResponse);
+          if (totalBytes > 0 && loadedBytes < totalBytes) {
+            throw new Error('Передача файла прервалась до завершения.');
+          }
+          break;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            throw err;
+          }
+          const canResume =
+            loadedBytes > 0 &&
+            (totalBytes === 0 || loadedBytes < totalBytes) &&
+            resumeAttempt < MAX_DOWNLOAD_RESUME_RETRIES;
+          if (!canResume) {
+            throw err;
+          }
 
-        if (writable) {
-          await writable.write(value);
-        } else {
-          blobChunks.push(value);
+          resumeAttempt += 1;
+          const delayMs = Math.min(
+            DOWNLOAD_RETRY_BASE_DELAY_MS * 2 ** (resumeAttempt - 1),
+            DOWNLOAD_RETRY_MAX_DELAY_MS,
+          );
+          await sleep(delayMs);
+
+          const resumeResponse = await fetch(resolvedUrl, {
+            headers: {
+              Range: `bytes=${loadedBytes}-`,
+            },
+            signal: controller.signal,
+          });
+
+          if (!resumeResponse.ok) {
+            if (resumeResponse.status === 401) {
+              return 'Ссылка на скачивание истекла или недействительна. Попробуйте скачать файл ещё раз.';
+            }
+            if (resumeResponse.status === 404) {
+              return 'Файл не найден на сервере.';
+            }
+            if (resumeResponse.status >= 500) {
+              return 'Файл на сервере повреждён или обрезан.';
+            }
+            return `Не удалось докачать файл (HTTP ${resumeResponse.status}).`;
+          }
+
+          if (resumeResponse.status === 200) {
+            // Server ignored Range and returned the full file from byte 0.
+            blobChunks = [];
+            hasher = new Sha256Hasher();
+            loadedBytes = 0;
+            const fullLen = Number(resumeResponse.headers.get('content-length') ?? '');
+            if (Number.isFinite(fullLen) && fullLen > 0) {
+              totalBytes = fullLen;
+            }
+          } else if (resumeResponse.status !== 206) {
+            return `Сервер вернул неожиданный статус при докачке (HTTP ${resumeResponse.status}).`;
+          }
+
+          activeResponse = resumeResponse;
         }
-        loadedBytes += value.byteLength;
-        publishProgress(false);
       }
 
-      if (writable) {
-        await writable.close();
-        writable = null;
-      } else {
-        const contentType =
-          response.headers.get('content-type') ||
-          file.mime_type ||
-          'application/octet-stream';
-        const blob = new Blob(blobChunks, { type: contentType });
-        triggerBlobDownload(blob, safeFilename);
+      if (knownSize !== undefined && knownSize > 0 && loadedBytes === 0) {
+        return 'Получен пустой файл (0 байт). Попробуйте скачать файл повторно.';
+      }
+      if (totalBytes > 0 && loadedBytes !== totalBytes) {
+        return `Файл скачался не полностью (${loadedBytes} из ${totalBytes} байт). Попробуйте скачать ещё раз.`;
       }
 
+      const actualSha256 = hasher.digestHex();
+      if (expectedMetaSha256 && actualSha256 !== expectedMetaSha256) {
+        return 'Контрольная сумма SHA-256 не совпадает с метаданными файла. Файл не сохранён — попробуйте скачать повторно.';
+      }
+      if (headerSha256 && actualSha256 !== headerSha256) {
+        return 'Контрольная сумма SHA-256 не совпадает с заголовком X-File-SHA256. Файл не сохранён — попробуйте скачать повторно.';
+      }
+      if (!headerSha256 && etagSha256 && actualSha256 !== etagSha256) {
+        return 'Контрольная сумма SHA-256 не совпадает с ETag ответа. Файл не сохранён — попробуйте скачать повторно.';
+      }
+
+      const blob = new Blob(blobChunks, { type: contentType });
+      triggerBlobDownload(blob, safeFilename);
       publishProgress(true);
       return null;
     } catch (err) {
-      if (writable?.abort) {
-        try {
-          await writable.abort();
-        } catch {
-          // Ignore abort errors
-        }
-        writable = null;
-      }
       if (err instanceof DOMException && err.name === 'AbortError') {
         return null;
       }

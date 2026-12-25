@@ -51,6 +51,9 @@ import { formatDateTime } from '../utils/format';
 
 type AdminTab = 'employees' | 'groups' | 'activity' | 'legacy-permissions';
 
+// Группы временно скрыты из UI, вся логика сохранена
+const SHOW_GROUPS_UI = false;
+
 const PERM_META: Array<{
   key: keyof UserPermissionFlags;
   shortLabel: string;
@@ -60,23 +63,23 @@ const PERM_META: Array<{
   {
     key: 'perm_files_upload',
     shortLabel: 'Файлы',
-    title: 'Работа с файлами и папками',
+    title: 'Загрузка файлов',
     description:
-      'perm_files_upload — создание, переименование, перенос и удаление папок и файлов.',
+      'Загрузка файлов — создание, переименование, перенос и удаление папок и файлов.',
   },
   {
     key: 'perm_news_publish',
     shortLabel: 'Новости',
     title: 'Публикация новостей',
     description:
-      'perm_news_publish — создание, редактирование и удаление новостей, тегов и версий ПО.',
+      'Публикация новостей — создание, редактирование и удаление новостей, тегов и версий ПО.',
   },
   {
     key: 'perm_users_manage',
     shortLabel: 'Управление',
-    title: 'Журнал и личные права',
+    title: 'Менять права сотрудникам',
     description:
-      'perm_users_manage — просмотр журнала действий и точечная выдача личных прав.',
+      'Менять права сотрудникам — просмотр журнала действий и точечная выдача личных прав.',
   },
 ];
 
@@ -263,11 +266,13 @@ export const AdminView: React.FC = observer(() => {
         label: 'Сотрудники',
         icon: <Users className="w-3.5 h-3.5" />,
       });
-      tabs.push({
-        key: 'groups',
-        label: 'Группы',
-        icon: <UsersRound className="w-3.5 h-3.5" />,
-      });
+      if (SHOW_GROUPS_UI) {
+        tabs.push({
+          key: 'groups',
+          label: 'Группы',
+          icon: <UsersRound className="w-3.5 h-3.5" />,
+        });
+      }
     }
     if (canManageUsers) {
       tabs.push({
@@ -360,10 +365,11 @@ export const AdminView: React.FC = observer(() => {
         pushToast({ variant: 'error', title: 'Не удалось обновить право', description: error });
         return;
       }
+      const label = PERM_META.find((p) => p.key === flag)?.title ?? flag;
       pushToast({
         variant: 'success',
         title: 'Право обновлено',
-        description: `${getUserDisplayName(user)}: ${flag} = ${value ? 'вкл' : 'выкл'}`,
+        description: `${getUserDisplayName(user)}: ${label} = ${value ? 'вкл' : 'выкл'}`,
       });
     },
     [adminStore, pushToast],
@@ -411,10 +417,11 @@ export const AdminView: React.FC = observer(() => {
         });
         return;
       }
+      const label = PERM_META.find((p) => p.key === flag)?.title ?? flag;
       pushToast({
         variant: 'success',
         title: 'Флаг группы обновлён',
-        description: `«${group.name}»: ${flag} = ${value ? 'вкл' : 'выкл'}`,
+        description: `«${group.name}»: ${label} = ${value ? 'вкл' : 'выкл'}`,
       });
     },
     [adminStore, pushToast],
@@ -452,30 +459,34 @@ export const AdminView: React.FC = observer(() => {
           </div>
         ),
       },
-      {
-        key: 'group',
-        header: 'Группа',
-        width: '210px',
-        render: (row) => {
-          const isBusy = adminStore.isUpdatingUser(row.id);
-          return (
-            <div className="w-full max-w-[195px]" onClick={(e) => e.stopPropagation()}>
-              <Select
-                selectSize="sm"
-                aria-label={`Группа для ${getUserDisplayName(row)}`}
-                value={row.group_id !== null ? String(row.group_id) : ''}
-                disabled={isBusy || adminStore.loadingGroups}
-                onChange={(e) => void handleInlineUserGroup(row, e.target.value)}
-                options={groupSelectOptions}
-              />
-            </div>
-          );
-        },
-      },
+      ...(SHOW_GROUPS_UI
+        ? [
+            {
+              key: 'group',
+              header: 'Группа',
+              width: '210px',
+              render: (row: AdminUserRecord) => {
+                const isBusy = adminStore.isUpdatingUser(row.id);
+                return (
+                  <div className="w-full max-w-[195px]" onClick={(e) => e.stopPropagation()}>
+                    <Select
+                      selectSize="sm"
+                      aria-label={`Группа для ${getUserDisplayName(row)}`}
+                      value={row.group_id !== null ? String(row.group_id) : ''}
+                      disabled={isBusy || adminStore.loadingGroups}
+                      onChange={(e) => void handleInlineUserGroup(row, e.target.value)}
+                      options={groupSelectOptions}
+                    />
+                  </div>
+                );
+              },
+            },
+          ]
+        : []),
       ...PERM_META.map(
         (perm): TableColumn<AdminUserRecord> => ({
           key: perm.key,
-          header: perm.key,
+          header: perm.title,
           width: '175px',
           render: (row) => {
             const isBusy = adminStore.isUpdatingUser(row.id);
@@ -495,7 +506,7 @@ export const AdminView: React.FC = observer(() => {
                 <Switch
                   checked={personal}
                   disabled={isBusy}
-                  aria-label={`${perm.key} (личный флаг) для ${getUserDisplayName(row)}`}
+                  aria-label={`${perm.title} (личный флаг) для ${getUserDisplayName(row)}`}
                   onChange={(next) => void handleInlineUserFlag(row, perm.key, next)}
                 />
                 {sourceHint ? (
@@ -547,7 +558,7 @@ export const AdminView: React.FC = observer(() => {
       ...PERM_META.map(
         (perm): TableColumn<UserGroup> => ({
           key: perm.key,
-          header: perm.key,
+          header: perm.title,
           width: '175px',
           render: (row) => {
             const isBusy = adminStore.isUpdatingGroup(row.id);
@@ -556,7 +567,7 @@ export const AdminView: React.FC = observer(() => {
                 <Switch
                   checked={row[perm.key]}
                   disabled={isBusy}
-                  aria-label={`${perm.key} для группы ${row.name}`}
+                  aria-label={`${perm.title} для группы ${row.name}`}
                   onChange={(next) => void handleInlineGroupFlag(row, perm.key, next)}
                 />
               </div>
@@ -684,7 +695,9 @@ export const AdminView: React.FC = observer(() => {
         title="Админ панель"
         description={
           isSuperuser
-            ? 'Управление сотрудниками, группами доступа и журналом событий.'
+            ? SHOW_GROUPS_UI
+              ? 'Управление сотрудниками, группами доступа и журналом событий.'
+              : 'Управление сотрудниками и журналом событий.'
             : 'Журнал событий безопасности и точечная выдача личных прав.'
         }
         actions={
@@ -713,15 +726,24 @@ export const AdminView: React.FC = observer(() => {
                 Сотрудники
               </h2>
               <p className="text-xs text-[var(--dmc-color-text-secondary)] mt-0.5">
-                Переключатели управляют <strong>личными</strong> правами. Итоговый доступ
-                складывается из суперьюзера, группы и личных флагов.
+                {SHOW_GROUPS_UI ? (
+                  <>
+                    Переключатели управляют <strong>личными</strong> правами. Итоговый доступ
+                    складывается из суперьюзера, группы и личных флагов.
+                  </>
+                ) : (
+                  <>
+                    Переключатели управляют <strong>личными</strong> правами. Итоговый доступ
+                    складывается из суперьюзера и личных флагов.
+                  </>
+                )}
               </p>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <div className="w-full sm:w-64">
                 <Input
                   inputSize="sm"
-                  placeholder="Поиск по имени, ID или группе…"
+                  placeholder={SHOW_GROUPS_UI ? 'Поиск по имени, ID или группе…' : 'Поиск по имени или ID…'}
                   value={employeeSearch}
                   onChange={(e) => setEmployeeSearch(e.target.value)}
                   leftIcon={<Search className="w-3.5 h-3.5" />}
@@ -1200,7 +1222,9 @@ const EmployeeCardDrawer: React.FC<{
                   Суперьюзер (is_superuser)
                 </div>
                 <p className="text-[12px] text-[var(--dmc-color-text-secondary)] mt-0.5 leading-relaxed">
-                  Полный доступ ко всем операциям записи, сотрудникам и группам.
+                  {SHOW_GROUPS_UI
+                    ? 'Полный доступ ко всем операциям записи, сотрудникам и группам.'
+                    : 'Полный доступ ко всем операциям записи и сотрудникам.'}
                 </p>
                 {user.is_superuser && !canDemote ? (
                   <p className="text-[11px] text-[#f59e0b] mt-1">
@@ -1217,50 +1241,52 @@ const EmployeeCardDrawer: React.FC<{
           </div>
 
           {/* Layer 2: Group */}
-          <div className="space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--dmc-color-text-secondary)]">
-              2. Группа и её права
-            </div>
-            <Select
-              label="Группа сотрудника"
-              value={groupIdStr}
-              onChange={(e) => setGroupIdStr(e.target.value)}
-              options={[
-                { value: '', label: 'Без группы' },
-                ...groups.map((g) => ({ value: String(g.id), label: g.name })),
-              ]}
-            />
-            {selectedGroup ? (
-              <div className="rounded-[8px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)] p-3">
-                <div className="text-[12px] font-medium text-[var(--dmc-color-text-primary)] mb-2">
-                  Флаги группы «{selectedGroup.name}»:
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PERM_META.map((perm) => (
-                    <span
-                      key={perm.key}
-                      className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-mono ${
-                        selectedGroup[perm.key]
-                          ? 'bg-[#2196f3]/15 text-[#42a5f5] font-semibold'
-                          : 'bg-[var(--dmc-color-border)]/40 text-[var(--dmc-color-text-secondary)]'
-                      }`}
-                    >
-                      {perm.key}: {selectedGroup[perm.key] ? 'да' : 'нет'}
-                    </span>
-                  ))}
-                </div>
+          {SHOW_GROUPS_UI ? (
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--dmc-color-text-secondary)]">
+                2. Группа и её права
               </div>
-            ) : (
-              <p className="text-[12px] text-[var(--dmc-color-text-secondary)]">
-                Группа не назначена — права определяются ролью суперьюзера и личными флагами.
-              </p>
-            )}
-          </div>
+              <Select
+                label="Группа сотрудника"
+                value={groupIdStr}
+                onChange={(e) => setGroupIdStr(e.target.value)}
+                options={[
+                  { value: '', label: 'Без группы' },
+                  ...groups.map((g) => ({ value: String(g.id), label: g.name })),
+                ]}
+              />
+              {selectedGroup ? (
+                <div className="rounded-[8px] border border-[var(--dmc-color-border)] bg-[var(--dmc-color-surface-subtle)] p-3">
+                  <div className="text-[12px] font-medium text-[var(--dmc-color-text-primary)] mb-2">
+                    Флаги группы «{selectedGroup.name}»:
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PERM_META.map((perm) => (
+                      <span
+                        key={perm.key}
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] ${
+                          selectedGroup[perm.key]
+                            ? 'bg-[#2196f3]/15 text-[#42a5f5] font-semibold'
+                            : 'bg-[var(--dmc-color-border)]/40 text-[var(--dmc-color-text-secondary)]'
+                        }`}
+                      >
+                        {perm.title}: {selectedGroup[perm.key] ? 'да' : 'нет'}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[12px] text-[var(--dmc-color-text-secondary)]">
+                  Группа не назначена — права определяются ролью суперьюзера и личными флагами.
+                </p>
+              )}
+            </div>
+          ) : null}
 
           {/* Layer 3: Personal Flags */}
           <div className="space-y-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--dmc-color-text-secondary)]">
-              3. Личные права (хранимые)
+              {SHOW_GROUPS_UI ? '3. Личные права (хранимые)' : '2. Личные права (хранимые)'}
             </div>
             <div className="space-y-3 rounded-[8px] border border-[var(--dmc-color-border)] p-3.5">
               <div className="flex items-start justify-between gap-3">

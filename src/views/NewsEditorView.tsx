@@ -83,7 +83,7 @@ export interface NewsEditorViewProps {
     title: string;
     body: string;
     tag_ids: number[];
-    version_id: number;
+    version_id: number | null;
   }) => Promise<string | null>;
 }
 
@@ -328,13 +328,10 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
       return;
     }
 
-    const parsedVersionId = Number(selectedVersionId);
-    if (!selectedVersionId || !Number.isFinite(parsedVersionId)) {
-      setVersionError('Выберите версию ПО (или добавьте новую).');
-      setError('Выберите версию ПО перед публикацией.');
-      if (activeTab === 'preview') setActiveTab('edit');
-      return;
-    }
+    const parsedVersionId =
+      selectedVersionId && Number.isFinite(Number(selectedVersionId))
+        ? Number(selectedVersionId)
+        : null;
 
     const serializedBody = serializeNewsBlocks(blocks);
     if (!serializedBody) {
@@ -538,14 +535,14 @@ export const NewsEditorView: React.FC<NewsEditorViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-end gap-2">
             <div className="w-full sm:w-64">
               <Select
-                label="Версия ПО *"
+                label="Версия ПО (необязательно)"
                 selectSize="sm"
                 placeholder={
                   loadingDictionaries && versions.length === 0
                     ? 'Загрузка версий…'
                     : versions.length === 0
                       ? 'Нет доступных версий'
-                      : 'Выберите версию…'
+                      : 'Без версии'
                 }
                 value={selectedVersionId}
                 onChange={(e) => {
